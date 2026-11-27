@@ -9,6 +9,17 @@ use crate::identity::{Did, canonicalize_did};
 use crate::register::TrustRegister;
 use crate::sd_jwt::parse_and_verify_sd_jwt;
 
+/// Controls whether third-party trust lists from `raw_list_store` may be included in a sync package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SyncScope {
+    /// Export ONLY the user's own signed trust list (guarantees 0 third-party lists).
+    OwnListOnly,
+    /// Export own list plus reachable third-party lists when authorized:
+    /// - If `recipient_did` is `Some(rcpt)`: requires `own_contacts.get(rcpt)` to have `level >= 1`.
+    /// - If `recipient_did` is `None`: explicitly authorized for trusted group/backup exports.
+    WithThirdParty,
+}
+
 /// Format of a synchronization gossip package containing SD-JWT trust lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WotSyncPackage {
@@ -138,6 +149,7 @@ impl TrustRegister {
         recipient_did: Option<&str>,
         max_bytes: Option<usize>,
         force_full: bool,
+        scope: SyncScope,
     ) -> Result<(WotSyncPackage, SyncReceipt), WotError> {
         let canonical_recipient = recipient_did.map(canonicalize_did).transpose()?;
 
@@ -184,9 +196,12 @@ impl TrustRegister {
         }
 
         // 2. Reachable third-party lists
-        let allow_third_party = match &canonical_recipient {
-            Some(rcpt) => self.own_contacts.get(rcpt).is_some_and(|e| e.level >= 1),
-            None => true,
+        let allow_third_party = match scope {
+            SyncScope::OwnListOnly => false,
+            SyncScope::WithThirdParty => match &canonical_recipient {
+                Some(rcpt) => self.own_contacts.get(rcpt).is_some_and(|e| e.level >= 1),
+                None => true,
+            },
         };
 
         if allow_third_party {

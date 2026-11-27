@@ -3,10 +3,16 @@ project: humoco-web-of-trust
 version: "0.2.2"
 phase: "active-development"
 health: "green"
-last_updated: "2026-11-23"
+last_updated: "2026-11-27"
 blocks: []
 blocked_by: []
 priority_tasks:
+  - id: "WOT-016"
+    title: "Explicit SyncScope::OwnListOnly & Ephemeral WoT Overlay (Payment Requests)"
+    status: "done"
+    priority: "high"
+    depends_on: ["WOT-015"]
+    description: "Added explicit `SyncScope::{OwnListOnly, WithThirdParty}` on `prepare_sync_package` guaranteeing 0 third-party lists when `OwnListOnly` is selected, plus `evaluate_trust_with_ephemeral_list` / `TrustRegister::evaluate_voucher_with_ephemeral_list` with Ed25519 verification, hard `iss == canonicalize_did(expected_recipient_did)` binding, strictly 1-hop + guarantor-bridge evaluation, and zero `TrustRegister` mutation (`52/52` tests passing, `clippy` 0 warnings)."
   - id: "WOT-015"
     title: "Security & Correctness Audit Hardening + Property-Based Test Suite"
     status: "done"
@@ -167,6 +173,7 @@ The `humoco-wot` crate is implemented as a standalone, WASM-compatible safe-Rust
 - [x] **WOT-013: `KeySuccessorAttestation` (`ADR-09`) & `ServerOffenderList` (`ADR-10`, 2026-11-17)**: Spezifikation und `#![forbid(unsafe_code)]`/WASM-Implementierung von `KeySuccessorAttestation` (Dual-Signatur, Zyklus-/8-Hop-Schutz) und `ServerOffenderList` (`EquivocationProof` + `HUMOCO-LOCK-DELEGATE-V1` + `BinaryFuse64`-Sperrfilter; `test_26`, `test_27`; 33 Tests: 6 Unit + 27 Integrationstests passing, `clippy` 0 Warnings, `wasm32-unknown-unknown` grün).
 - [x] **WOT-014: 5-Field `HUMOCO-LOCK-DELEGATE-V1` Alignment (2026-11-20)**: Updated `WotLockDelegation` and `ADR-10` for relocation-safe delegation binding (`34/34` tests passing).
 - [x] **WOT-015: Audit Hardening, Mutation & Property-Based Verification (2026-11-23)**: Remediated `BinaryFuse64` sizing/decode bounds, `scorer.rs` Sybil-clique DFS DoS & determinism, `WotEquivocationProof` `entry_hash` parity, `KeySuccessorAttestation`/provider canonical DIDs, and sync import hardening (`49/49` tests passing, `clippy` 0 warnings, `wasm32` green).
+- [x] **WOT-016: `SyncScope::OwnListOnly` & Ephemeral Voucher Overlay (2026-11-27)**: Added explicit `SyncScope` parameter to `prepare_sync_package` and pure `evaluate_trust_with_ephemeral_list` / `TrustRegister::evaluate_voucher_with_ephemeral_list` with hard `iss == expected_recipient_did` enforcement (`52/52` tests passing, `clippy` 0 warnings).
 
 ## Next Milestones
 

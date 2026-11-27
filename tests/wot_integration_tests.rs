@@ -13,7 +13,7 @@ use humoco_wot::register::{TrustRegister, WotPolicy};
 use humoco_wot::sd_jwt::{
     DECOY_BUCKET_MULTIPLE, create_and_sign_sd_jwt, encode_disclosure, parse_and_verify_sd_jwt,
 };
-use humoco_wot::sync::WotSyncPackage;
+use humoco_wot::sync::{SyncScope, WotSyncPackage};
 
 fn create_identity() -> (Ed25519WotSigner, Did) {
     let sk = SigningKey::generate(&mut OsRng);
@@ -243,7 +243,7 @@ fn test_04_handshake_flow_and_reciprocal_tit_for_tat() {
 
     // Alice exports sync package for Bob
     let (pkg_alice, receipt_alice) = reg_alice
-        .prepare_sync_package(Some(&did_bob), None, false)
+        .prepare_sync_package(Some(&did_bob), None, false, SyncScope::WithThirdParty)
         .unwrap();
     reg_alice.commit_sync_receipt(receipt_alice, now_secs);
 
@@ -267,7 +267,7 @@ fn test_04_handshake_flow_and_reciprocal_tit_for_tat() {
     // Bob signs his own list with effective_hops = 3
     reg_bob.sign_own_list(&signer_bob, now_secs).unwrap();
     let (pkg_bob, _) = reg_bob
-        .prepare_sync_package(Some(&did_alice), None, false)
+        .prepare_sync_package(Some(&did_alice), None, false, SyncScope::WithThirdParty)
         .unwrap();
 
     // Alice imports Bob's package -> Alice configures trust for Bob afterwards or during
@@ -302,13 +302,13 @@ fn test_05_two_phase_sync_receipt_and_union_merge_delta() {
 
     // Phase 1: prepare without commit
     let (pkg1, receipt1) = reg_alice
-        .prepare_sync_package(Some(&did_bob), None, false)
+        .prepare_sync_package(Some(&did_bob), None, false, SyncScope::WithThirdParty)
         .unwrap();
     assert_eq!(pkg1.lists.len(), 1);
 
     // Without committing receipt, prepare_sync_package generates list again
     let (pkg1_repeat, _) = reg_alice
-        .prepare_sync_package(Some(&did_bob), None, false)
+        .prepare_sync_package(Some(&did_bob), None, false, SyncScope::WithThirdParty)
         .unwrap();
     assert_eq!(pkg1_repeat.lists.len(), 1);
 
@@ -317,7 +317,7 @@ fn test_05_two_phase_sync_receipt_and_union_merge_delta() {
 
     // Now sent_log filters it out -> empty package
     let (pkg_empty, _) = reg_alice
-        .prepare_sync_package(Some(&did_bob), None, false)
+        .prepare_sync_package(Some(&did_bob), None, false, SyncScope::WithThirdParty)
         .unwrap();
     assert!(pkg_empty.lists.is_empty());
 
@@ -346,7 +346,7 @@ fn test_05_two_phase_sync_receipt_and_union_merge_delta() {
 
     // Alice transmits Carol's list to Bob and commits receipt
     let (_pkg_to_bob, receipt_to_bob) = reg_alice
-        .prepare_sync_package(Some(&did_bob), None, false)
+        .prepare_sync_package(Some(&did_bob), None, false, SyncScope::WithThirdParty)
         .unwrap();
     reg_alice.commit_sync_receipt(receipt_to_bob, now_secs);
 
@@ -364,7 +364,7 @@ fn test_05_two_phase_sync_receipt_and_union_merge_delta() {
     // Alice prepares package for Bob again: because disclosure_fingerprint changed,
     // Carol's newly revealed disclosures are delivered to Bob!
     let (pkg_update, _) = reg_alice
-        .prepare_sync_package(Some(&did_bob), None, false)
+        .prepare_sync_package(Some(&did_bob), None, false, SyncScope::WithThirdParty)
         .unwrap();
     assert_eq!(pkg_update.lists.len(), 1);
 }
@@ -613,7 +613,7 @@ fn test_09_serde_roundtrip_cache_invariance_and_evaluations() {
         .unwrap();
     let eval_did_orig = reg.evaluate_did(&did_target, Some(now_secs + 30)).unwrap();
     let (pkg_orig, rec_orig) = reg
-        .prepare_sync_package(Some(&did_bob), None, false)
+        .prepare_sync_package(Some(&did_bob), None, false, SyncScope::WithThirdParty)
         .unwrap();
 
     assert!(eval_voucher_orig.score > 0.0);
@@ -634,7 +634,7 @@ fn test_09_serde_roundtrip_cache_invariance_and_evaluations() {
         .evaluate_did(&did_target, Some(now_secs + 30))
         .unwrap();
     let (pkg_deser, rec_deser) = deserialized
-        .prepare_sync_package(Some(&did_bob), None, false)
+        .prepare_sync_package(Some(&did_bob), None, false, SyncScope::WithThirdParty)
         .unwrap();
 
     // 4. Assert 100% identical outputs
@@ -1004,20 +1004,35 @@ fn test_14_third_party_sync_export_guard() {
     assert_eq!(stats.imported, 1);
     assert!(reg_alice.raw_list_store.contains_key(&did_bob));
 
-    // 3. Case A: Untargeted export (recipient_did = None)
+    // 3. Case A1: Untargeted export with SyncScope::OwnListOnly
+    // Guarantees 0 third-party lists even with populated raw_list_store
+    let (pkg_own_only, receipt_own_only) = reg_alice
+        .prepare_sync_package(None, None, false, SyncScope::OwnListOnly)
+        .unwrap();
+    assert_eq!(
+        pkg_own_only.lists.len(),
+        1,
+        "OwnListOnly export must export 0 third-party lists"
+    );
+    assert_eq!(receipt_own_only.entries.len(), 1);
+    assert_eq!(receipt_own_only.entries[0].issuer_did, did_alice);
+
+    // 3. Case A2: Untargeted export with explicit SyncScope::WithThirdParty (e.g. backups/groups)
     // Includes Alice's own list AND Bob's reachable third-party list
-    let (pkg_none, receipt_none) = reg_alice.prepare_sync_package(None, None, false).unwrap();
+    let (pkg_none, receipt_none) = reg_alice
+        .prepare_sync_package(None, None, false, SyncScope::WithThirdParty)
+        .unwrap();
     assert_eq!(
         pkg_none.lists.len(),
         2,
-        "Untargeted export should include reachable third-party lists"
+        "Untargeted WithThirdParty export should include reachable third-party lists"
     );
     assert_eq!(receipt_none.entries.len(), 2);
 
     // 4. Case B: Recipient is unrated / absent (Carol)
     // Must NOT export Bob's third-party list; ONLY Alice's own signed list
     let (pkg_carol, receipt_carol) = reg_alice
-        .prepare_sync_package(Some(&did_carol), None, false)
+        .prepare_sync_package(Some(&did_carol), None, false, SyncScope::WithThirdParty)
         .unwrap();
     assert_eq!(
         pkg_carol.lists.len(),
@@ -1030,7 +1045,7 @@ fn test_14_third_party_sync_export_guard() {
     // 5. Case C: Recipient is rated Level 0 (Dave)
     // Must NOT export Bob's third-party list; ONLY Alice's own signed list
     let (pkg_dave, receipt_dave) = reg_alice
-        .prepare_sync_package(Some(&did_dave), None, false)
+        .prepare_sync_package(Some(&did_dave), None, false, SyncScope::WithThirdParty)
         .unwrap();
     assert_eq!(
         pkg_dave.lists.len(),
@@ -1040,10 +1055,10 @@ fn test_14_third_party_sync_export_guard() {
     assert_eq!(receipt_dave.entries.len(), 1);
     assert_eq!(receipt_dave.entries[0].issuer_did, did_alice);
 
-    // 6. Case D: Recipient is rated Level >= 1 (Eve)
+    // 6. Case D: Recipient is rated Level >= 1 (Eve) with WithThirdParty
     // Must export both Alice's own signed list AND Bob's reachable third-party list
     let (pkg_eve, receipt_eve) = reg_alice
-        .prepare_sync_package(Some(&did_eve), None, false)
+        .prepare_sync_package(Some(&did_eve), None, false, SyncScope::WithThirdParty)
         .unwrap();
     assert_eq!(
         pkg_eve.lists.len(),
@@ -1057,6 +1072,14 @@ fn test_14_third_party_sync_export_guard() {
         .collect();
     assert!(issuers.contains(&did_alice));
     assert!(issuers.contains(&did_bob));
+
+    // 7. Case E: Recipient is rated Level >= 1 (Eve) with SyncScope::OwnListOnly
+    // Must export ONLY Alice's own signed list (0 third-party lists)
+    let (pkg_eve_own, receipt_eve_own) = reg_alice
+        .prepare_sync_package(Some(&did_eve), None, false, SyncScope::OwnListOnly)
+        .unwrap();
+    assert_eq!(pkg_eve_own.lists.len(), 1);
+    assert_eq!(receipt_eve_own.entries[0].issuer_did, did_alice);
 }
 
 #[test]
@@ -1414,7 +1437,7 @@ fn test_18_sync_package_size_limit_continue_behavior() {
     let tight_limit = base_len + own_len + small_len + 10;
 
     let (pkg, receipt) = reg
-        .prepare_sync_package(Some(&did_dave), Some(tight_limit), true)
+        .prepare_sync_package(Some(&did_dave), Some(tight_limit), true, SyncScope::WithThirdParty)
         .unwrap();
 
     // Verify Large list was evaluated first and skipped, but Small list was still included via continue!
@@ -1887,7 +1910,7 @@ fn test_22_drop_sync_isolation_from_1_to_1_sent_log() {
 
     // Preparing 1:1 sync package for Bob for an offline payment MUST include Alice's list!
     let (pkg_1to1, receipt_1to1) = reg_alice
-        .prepare_sync_package(Some(&did_bob), None, false)
+        .prepare_sync_package(Some(&did_bob), None, false, SyncScope::WithThirdParty)
         .unwrap();
     assert_eq!(
         pkg_1to1.lists.len(),
@@ -1901,7 +1924,7 @@ fn test_22_drop_sync_isolation_from_1_to_1_sent_log() {
 
     // Subsequent 1:1 sync is now empty (delta-checked)
     let (pkg_1to1_empty, _) = reg_alice
-        .prepare_sync_package(Some(&did_bob), None, false)
+        .prepare_sync_package(Some(&did_bob), None, false, SyncScope::WithThirdParty)
         .unwrap();
     assert!(pkg_1to1_empty.lists.is_empty());
 
@@ -2591,7 +2614,7 @@ fn test_reach_shrink_propagates_empty_list_and_blocks_stale_zombie_replay() {
     let t1 = now_secs + 10;
     reg_alice.sign_own_list(&signer_alice, t1).unwrap();
     let (p_ab, _) = reg_alice
-        .prepare_sync_package(Some(&did_bob), None, true)
+        .prepare_sync_package(Some(&did_bob), None, true, SyncScope::WithThirdParty)
         .unwrap();
     reg_bob
         .import_sync_package(&p_ab, Some(&did_alice), t1)
@@ -2599,7 +2622,7 @@ fn test_reach_shrink_propagates_empty_list_and_blocks_stale_zombie_replay() {
     reg_bob.sign_own_list(&signer_bob, t1).unwrap();
 
     let (p_bc, _) = reg_bob
-        .prepare_sync_package(Some(&did_carol), None, true)
+        .prepare_sync_package(Some(&did_carol), None, true, SyncScope::WithThirdParty)
         .unwrap();
     reg_carol
         .import_sync_package(&p_bc, Some(&did_bob), t1)
@@ -2607,7 +2630,7 @@ fn test_reach_shrink_propagates_empty_list_and_blocks_stale_zombie_replay() {
     reg_carol.sign_own_list(&signer_carol, t1).unwrap();
 
     let (p_cd, _) = reg_carol
-        .prepare_sync_package(Some(&did_dave), None, true)
+        .prepare_sync_package(Some(&did_dave), None, true, SyncScope::WithThirdParty)
         .unwrap();
     reg_dave
         .import_sync_package(&p_cd, Some(&did_carol), t1)
@@ -2616,7 +2639,7 @@ fn test_reach_shrink_propagates_empty_list_and_blocks_stale_zombie_replay() {
 
     // Carol and Dave both hold Alice's v1 list disclosing Zoe and evaluate Zoe > 0
     let stale_v1_pkg = reg_bob
-        .prepare_sync_package(Some(&did_carol), None, true)
+        .prepare_sync_package(Some(&did_carol), None, true, SyncScope::WithThirdParty)
         .unwrap()
         .0;
     assert!(!reg_carol.raw_list_store[&did_alice].disclosures.is_empty());
@@ -2644,21 +2667,21 @@ fn test_reach_shrink_propagates_empty_list_and_blocks_stale_zombie_replay() {
 
     // Alice -> Bob -> Carol -> Dave sync
     let (p_ab2, _) = reg_alice
-        .prepare_sync_package(Some(&did_bob), None, false)
+        .prepare_sync_package(Some(&did_bob), None, false, SyncScope::WithThirdParty)
         .unwrap();
     reg_bob
         .import_sync_package(&p_ab2, Some(&did_alice), t2)
         .unwrap();
 
     let (p_bc2, _) = reg_bob
-        .prepare_sync_package(Some(&did_carol), None, false)
+        .prepare_sync_package(Some(&did_carol), None, false, SyncScope::WithThirdParty)
         .unwrap();
     reg_carol
         .import_sync_package(&p_bc2, Some(&did_bob), t2)
         .unwrap();
 
     let (p_cd2, _) = reg_carol
-        .prepare_sync_package(Some(&did_dave), None, false)
+        .prepare_sync_package(Some(&did_dave), None, false, SyncScope::WithThirdParty)
         .unwrap();
     reg_dave
         .import_sync_package(&p_cd2, Some(&did_carol), t2)
@@ -2691,5 +2714,200 @@ fn test_reach_shrink_propagates_empty_list_and_blocks_stale_zombie_replay() {
             .unwrap()
             .score,
         0.0
+    );
+}
+
+#[test]
+fn test_29_own_list_only_scope_exports_zero_third_party_lists() {
+    let (signer_alice, did_alice) = create_identity();
+    let (signer_bob, did_bob) = create_identity();
+    let (_signer_dave, did_dave) = create_identity();
+
+    let now_secs = 1_700_000_000;
+    let mut reg_alice = TrustRegister::new(&did_alice, WotPolicy::default()).unwrap();
+    reg_alice
+        .set_contact_trust(&did_bob, 3, 2, now_secs)
+        .unwrap();
+    reg_alice.sign_own_list(&signer_alice, now_secs).unwrap();
+
+    let (wire_bob, _) =
+        create_and_sign_sd_jwt(&signer_bob, 1, now_secs, 2, &[(did_dave, 2, 2)]).unwrap();
+    reg_alice
+        .import_sync_package(
+            &WotSyncPackage {
+                format_version: 1,
+                lists: vec![wire_bob],
+            },
+            Some(&did_bob),
+            now_secs,
+        )
+        .unwrap();
+    assert_eq!(reg_alice.raw_list_store.len(), 1);
+
+    let (pkg_none_own, receipt_none_own) = reg_alice
+        .prepare_sync_package(None, None, true, SyncScope::OwnListOnly)
+        .unwrap();
+    assert_eq!(pkg_none_own.lists.len(), 1);
+    assert_eq!(receipt_none_own.entries.len(), 1);
+    assert_eq!(receipt_none_own.entries[0].issuer_did, did_alice);
+
+    let (pkg_bob_own, receipt_bob_own) = reg_alice
+        .prepare_sync_package(Some(&did_bob), None, true, SyncScope::OwnListOnly)
+        .unwrap();
+    assert_eq!(pkg_bob_own.lists.len(), 1);
+    assert_eq!(receipt_bob_own.entries[0].issuer_did, did_alice);
+}
+
+#[test]
+fn test_30_ephemeral_voucher_overlay_positive_and_immutability() {
+    let (signer_alice, did_alice) = create_identity();
+    let (_, did_bob) = create_identity();
+    let (signer_carol, did_carol) = create_identity();
+    let (_, did_dave) = create_identity();
+    let (_, did_eve) = create_identity();
+    let (_, did_unknown) = create_identity();
+
+    let now_secs = 1_700_000_000;
+    let mut reg_alice = TrustRegister::new(&did_alice, WotPolicy::default()).unwrap();
+    reg_alice
+        .set_contact_trust(&did_bob, 3, 2, now_secs)
+        .unwrap();
+    reg_alice.sign_own_list(&signer_alice, now_secs).unwrap();
+
+    let mut reg_carol = TrustRegister::new(&did_carol, WotPolicy::default()).unwrap();
+    reg_carol
+        .set_contact_trust(&did_dave, 2, 2, now_secs)
+        .unwrap();
+    reg_carol
+        .set_contact_trust(&did_eve, 3, 2, now_secs)
+        .unwrap();
+    reg_carol.sign_own_list(&signer_carol, now_secs).unwrap();
+    let (carol_ephem_pkg, _) = reg_carol
+        .prepare_sync_package(None, None, true, SyncScope::OwnListOnly)
+        .unwrap();
+    let carol_ephem_sd_jwt = &carol_ephem_pkg.lists[0];
+
+    let eval_before = reg_alice.evaluate_did(&did_bob, Some(now_secs)).unwrap();
+    let contacts_before = reg_alice.own_contacts.clone();
+    let sent_before = reg_alice.sent_log.clone();
+
+    let eval_direct = reg_alice
+        .evaluate_voucher_with_ephemeral_list(
+            &did_carol,
+            carol_ephem_sd_jwt,
+            &did_dave,
+            &[],
+            false,
+            now_secs,
+        )
+        .unwrap();
+    assert!((eval_direct.score - 0.60).abs() < 1e-6);
+    assert_eq!(eval_direct.shortest_hops, Some(1));
+
+    let eval_guarantor = reg_alice
+        .evaluate_voucher_with_ephemeral_list(
+            &did_carol,
+            carol_ephem_sd_jwt,
+            &did_unknown,
+            &[&did_eve],
+            false,
+            now_secs,
+        )
+        .unwrap();
+    assert!((eval_guarantor.score - 0.85 * 0.85).abs() < 1e-6);
+    assert_eq!(eval_guarantor.shortest_hops, Some(2));
+
+    let eval_self = reg_alice
+        .evaluate_voucher_with_ephemeral_list(
+            &did_carol,
+            carol_ephem_sd_jwt,
+            &did_carol,
+            &[],
+            false,
+            now_secs,
+        )
+        .unwrap();
+    assert!((eval_self.score - 1.0).abs() < 1e-6);
+    assert_eq!(eval_self.shortest_hops, Some(0));
+
+    assert!(reg_alice.raw_list_store.is_empty());
+    assert_eq!(reg_alice.own_contacts, contacts_before);
+    assert_eq!(reg_alice.sent_log, sent_before);
+    assert_eq!(
+        reg_alice.evaluate_did(&did_bob, Some(now_secs)).unwrap().score,
+        eval_before.score
+    );
+}
+
+#[test]
+fn test_31_ephemeral_voucher_overlay_rejects_mismatch_tampering_and_malformed() {
+    let (_, did_alice) = create_identity();
+    let (signer_carol, did_carol) = create_identity();
+    let (_, did_dave) = create_identity();
+
+    let now_secs = 1_700_000_000;
+    let reg_alice = TrustRegister::new(&did_alice, WotPolicy::default()).unwrap();
+
+    let mut reg_carol = TrustRegister::new(&did_carol, WotPolicy::default()).unwrap();
+    reg_carol
+        .set_contact_trust(&did_dave, 2, 2, now_secs)
+        .unwrap();
+    reg_carol.sign_own_list(&signer_carol, now_secs).unwrap();
+    let (carol_ephem_pkg, _) = reg_carol
+        .prepare_sync_package(None, None, true, SyncScope::OwnListOnly)
+        .unwrap();
+    let carol_ephem_sd_jwt = &carol_ephem_pkg.lists[0];
+
+    let mismatch_err = reg_alice
+        .evaluate_voucher_with_ephemeral_list(
+            &did_alice,
+            carol_ephem_sd_jwt,
+            &did_dave,
+            &[],
+            false,
+            now_secs,
+        )
+        .unwrap_err();
+    assert_eq!(
+        mismatch_err,
+        WotError::SignerMismatch {
+            expected: did_alice,
+            actual: did_carol.clone(),
+        }
+    );
+
+    let mut parts: Vec<String> = carol_ephem_sd_jwt.split('~').map(String::from).collect();
+    let mut jws_parts: Vec<String> = parts[0].split('.').map(String::from).collect();
+    let mut sig_bytes = jws_parts[2].as_bytes().to_vec();
+    sig_bytes[0] = if sig_bytes[0] == b'A' { b'B' } else { b'A' };
+    jws_parts[2] = String::from_utf8(sig_bytes).unwrap();
+    parts[0] = jws_parts.join(".");
+    let tampered_sd_jwt = parts.join("~");
+    let sig_err = reg_alice
+        .evaluate_voucher_with_ephemeral_list(
+            &did_carol,
+            &tampered_sd_jwt,
+            &did_dave,
+            &[],
+            false,
+            now_secs,
+        )
+        .unwrap_err();
+    assert_eq!(sig_err, WotError::InvalidSignature);
+
+    let malformed_err = reg_alice
+        .evaluate_voucher_with_ephemeral_list(
+            &did_carol,
+            "not-a-valid-sd-jwt",
+            &did_dave,
+            &[],
+            false,
+            now_secs,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(malformed_err, WotError::MalformedSdJwt(_)),
+        "Expected MalformedSdJwt, got {:?}",
+        malformed_err
     );
 }

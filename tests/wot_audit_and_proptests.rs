@@ -1242,14 +1242,14 @@ fn test_sync_delta_third_party_skip_and_reciprocity_dirty_flag() {
 
     // Prepare sync package for Carol -> commits Me, Bob, and Carol to sent_log[Carol]
     let (pkg1, rcpt1) = reg_me
-        .prepare_sync_package(Some(&did_carol), None, false)
+        .prepare_sync_package(Some(&did_carol), None, false, humoco_wot::SyncScope::WithThirdParty)
         .unwrap();
     assert_eq!(pkg1.lists.len(), 3);
     reg_me.commit_sync_receipt(rcpt1, now_secs + 2);
 
     // Second incremental prepare -> 0 lists because both Me and Bob match sent_log!
     let (pkg2, _) = reg_me
-        .prepare_sync_package(Some(&did_carol), None, false)
+        .prepare_sync_package(Some(&did_carol), None, false, humoco_wot::SyncScope::WithThirdParty)
         .unwrap();
     assert!(pkg2.lists.is_empty());
 

@@ -33,7 +33,8 @@ pub use provider_filter::{
 pub use register::{OwnTrustEntry, SentRecord, TrustRegister, WotPolicy};
 pub use scorer::{
     MAX_CANDIDATE_PATHS, MIN_PATH_PROBABILITY, TrustEvaluation, TrustPath, evaluate_trust,
-    evaluate_trust_from_observer, evaluate_trust_with_providers, exact_path_union_prob,
+    evaluate_trust_from_observer, evaluate_trust_with_ephemeral_list,
+    evaluate_trust_with_providers, exact_path_union_prob,
 };
 pub use sd_jwt::{
     DECOY_BUCKET_MULTIPLE, DisclosureRecord, MAX_CLOCK_SKEW_SECS, MAX_SD_ENTRIES,
@@ -49,6 +50,6 @@ pub use successor_and_offenders::{
 };
 pub use sync::{
     DropClassReceipt, DropClassSubpackage, DropSentRecord, DropSyncReceipt, ImportStats,
-    SyncReceipt, SyncReceiptEntry, WotSyncPackage, compute_readers_fingerprint,
+    SyncReceipt, SyncReceiptEntry, SyncScope, WotSyncPackage, compute_readers_fingerprint,
     peek_unverified_issuer,
 };

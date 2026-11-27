@@ -490,4 +490,26 @@ impl TrustRegister {
             now_secs,
         )
     }
+
+    /// Evaluates network trust for a voucher from an ephemeral recipient's verified SD-JWT trust list
+    /// without mutating this `TrustRegister` or invalidating its graph cache.
+    pub fn evaluate_voucher_with_ephemeral_list(
+        &self,
+        expected_recipient_did: &str,
+        ephemeral_sd_jwt: &str,
+        creator_id: &str,
+        guarantor_ids: &[&str],
+        is_known_offender: bool,
+        now_secs: u64,
+    ) -> Result<TrustEvaluation, WotError> {
+        crate::scorer::evaluate_trust_with_ephemeral_list(
+            &self.policy,
+            expected_recipient_did,
+            ephemeral_sd_jwt,
+            creator_id,
+            guarantor_ids,
+            is_known_offender,
+            now_secs,
+        )
+    }
 }

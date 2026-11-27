@@ -322,6 +322,78 @@ pub fn evaluate_trust_from_observer(
     )
 }
 
+/// Evaluates network trust for a voucher from an ephemeral recipient's verified SD-JWT trust list
+/// without mutating any local register or graph state.
+///
+/// Enforces cryptographic verification of `ephemeral_sd_jwt`, hard issuer binding
+/// (`parsed.iss == canonicalize_did(expected_recipient_did)`), and strictly 1-hop direct
+/// contacts + 1 guarantor bridge (`policy.guarantor_weight`).
+pub fn evaluate_trust_with_ephemeral_list(
+    policy: &WotPolicy,
+    expected_recipient_did: &str,
+    ephemeral_sd_jwt: &str,
+    creator_id: &str,
+    guarantor_ids: &[&str],
+    is_known_offender: bool,
+    now_secs: u64,
+) -> Result<TrustEvaluation, WotError> {
+    let canonical_recipient = canonicalize_did(expected_recipient_did)?;
+    let (iss, stored) = crate::sd_jwt::parse_and_verify_sd_jwt(ephemeral_sd_jwt, now_secs)?;
+
+    if iss != canonical_recipient {
+        return Err(WotError::SignerMismatch {
+            expected: canonical_recipient,
+            actual: iss,
+        });
+    }
+
+    if is_known_offender {
+        return Ok(TrustEvaluation {
+            score: 0.0,
+            shortest_hops: None,
+            paths: Vec::new(),
+            oldest_list_iat: None,
+            blocked_by_offender: true,
+        });
+    }
+
+    let canonical_creator = canonicalize_did(creator_id)?;
+    if canonical_creator == canonical_recipient {
+        return Ok(TrustEvaluation {
+            score: 1.0,
+            shortest_hops: Some(0),
+            paths: Vec::new(),
+            oldest_list_iat: None,
+            blocked_by_offender: false,
+        });
+    }
+
+    // Build an isolated ephemeral graph where node 0 is an unused sentinel so
+    // `recipient_node_id` != 0 preserves freshness decay and `oldest_list_iat`.
+    let mut ephem_graph = EgoGraphCache::new(String::new());
+    let recipient_node_id = ephem_graph.get_or_create_node(&canonical_recipient);
+    for d in stored.disclosures.values() {
+        if d.level >= 1 {
+            let to_id = ephem_graph.get_or_create_node(&d.target_did);
+            ephem_graph.add_or_update_edge(recipient_node_id, to_id, d.level, stored.iat);
+        }
+    }
+
+    let mut ephem_policy = policy.clone();
+    // Strictly 1 direct hop from recipient + at most 1 guarantor bridge -> creator.
+    ephem_policy.max_eval_depth = 2;
+
+    evaluate_trust_internal(
+        &ephem_graph,
+        &ephem_policy,
+        None,
+        recipient_node_id,
+        &canonical_creator,
+        guarantor_ids,
+        Some(now_secs),
+    )
+}
+
 fn evaluate_trust_internal(
     graph: &EgoGraphCache,
     policy: &WotPolicy,
