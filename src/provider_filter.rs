@@ -429,7 +429,7 @@ fn validate_provider_metadata(
             ));
         };
         let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        if authority.is_empty() || authority.contains('@') {
+        if authority.contains('@') {
             return Err(WotError::Serialization(
                 "Provider info_url must have a valid host without userinfo".to_string(),
             ));
@@ -454,9 +454,12 @@ fn validate_provider_metadata(
             None => authority,
         };
         if !host.contains('.')
-            || host.starts_with('.')
-            || host.ends_with('.')
-            || host.contains("..")
+            || host.split('.').any(|lbl| {
+                lbl.is_empty()
+                    || lbl.starts_with('-')
+                    || lbl.ends_with('-')
+                    || !lbl.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
         {
             return Err(WotError::Serialization(
                 "Provider info_url host must be a valid domain name".to_string(),
@@ -875,10 +878,15 @@ mod tests {
             "https://bio-verband.de:0/port",
             "https://bio-verband.de:99999/port",
             "https://bio-verband.de:abc/port",
+            "https://bio-verband.de:/port",
             "https://",
             "https://localhost/seal",
             "https://.bio-verband.de",
+            "https://bio-verband.de./info",
             "https://bio..verband.de",
+            "https://-bad.example/x",
+            "https://bad-.example/x",
+            "https://a.b<script>/x",
         ] {
             assert!(
                 matches!(
@@ -900,10 +908,40 @@ mod tests {
             );
         }
 
-        let over_url = format!(
-            "https://example.org/{}",
-            "a".repeat(MAX_PROVIDER_INFO_URL_LEN)
+        // Exact 2048-byte info_url boundary must succeed and roundtrip cleanly
+        let prefix = "https://example.org/";
+        let exact_url = format!(
+            "{}{}",
+            prefix,
+            "a".repeat(MAX_PROVIDER_INFO_URL_LEN - prefix.len())
         );
+        assert_eq!(exact_url.len(), MAX_PROVIDER_INFO_URL_LEN);
+        let exact_raw = create_and_sign_provider_filter(
+            &signer,
+            "Verband",
+            1,
+            now_secs,
+            ProviderFilterMetadata {
+                info_url: Some(exact_url.clone()),
+                ..Default::default()
+            },
+            &[],
+        )
+        .expect("exact 2048-byte info_url must succeed");
+        let exact_parsed = parse_and_verify_provider_filter(&exact_raw, now_secs)
+            .expect("exact 2048-byte info_url must parse");
+        assert_eq!(
+            exact_parsed.payload.info_url.as_deref(),
+            Some(exact_url.as_str())
+        );
+
+        // 2049-byte info_url must fail with LimitExceeded
+        let over_url = format!(
+            "{}{}",
+            prefix,
+            "a".repeat(MAX_PROVIDER_INFO_URL_LEN + 1 - prefix.len())
+        );
+        assert_eq!(over_url.len(), MAX_PROVIDER_INFO_URL_LEN + 1);
         assert!(matches!(
             create_and_sign_provider_filter(
                 &signer,
@@ -974,29 +1012,69 @@ mod tests {
         assert_eq!(parsed.payload.description, None);
         assert_eq!(parsed.payload.info_url, None);
 
-        // Even a validly signed payload with invalid metadata must be rejected at parse time
-        let bad_signed_payload = serde_json::json!({
+        let sign_raw_json = |payload_val: serde_json::Value| -> String {
+            let b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload_val).unwrap());
+            let sig = URL_SAFE_NO_PAD.encode(signer.sign(b64.as_bytes()));
+            serde_json::to_string(&SignedProviderFilter {
+                typ: PROVIDER_FILTER_TYP.to_string(),
+                payload_b64: b64,
+                signature_b64: sig,
+            })
+            .unwrap()
+        };
+
+        // 1) Signed payload with invalid description alone -> Serialization
+        let bad_desc_raw = sign_raw_json(serde_json::json!({
             "typ": PROVIDER_FILTER_TYP,
             "iss": issuer_did,
             "name": "Malicious Seal",
             "v": 2,
             "iat": now_secs,
             "description": "Line1\nLine2",
+            "member_count": 0,
+            "level_filters": {}
+        }));
+        assert!(matches!(
+            parse_and_verify_provider_filter(&bad_desc_raw, now_secs),
+            Err(WotError::Serialization(_))
+        ));
+
+        // 2) Signed payload with valid description and invalid info_url -> Serialization (never masked by description)
+        let bad_url_raw = sign_raw_json(serde_json::json!({
+            "typ": PROVIDER_FILTER_TYP,
+            "iss": issuer_did,
+            "name": "Malicious Seal",
+            "v": 3,
+            "iat": now_secs,
+            "description": "Valid single-line description",
             "info_url": "http://insecure.example",
             "member_count": 0,
             "level_filters": {}
-        });
-        let bad_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&bad_signed_payload).unwrap());
-        let bad_sig = URL_SAFE_NO_PAD.encode(signer.sign(bad_b64.as_bytes()));
-        let bad_raw = serde_json::to_string(&SignedProviderFilter {
-            typ: PROVIDER_FILTER_TYP.to_string(),
-            payload_b64: bad_b64,
-            signature_b64: bad_sig,
-        })
-        .unwrap();
+        }));
         assert!(matches!(
-            parse_and_verify_provider_filter(&bad_raw, now_secs),
+            parse_and_verify_provider_filter(&bad_url_raw, now_secs),
             Err(WotError::Serialization(_))
+        ));
+
+        // 3) Signed payload with oversized info_url (2049 bytes) -> LimitExceeded
+        let over_info_url = format!(
+            "https://example.org/{}",
+            "a".repeat(MAX_PROVIDER_INFO_URL_LEN - 19)
+        );
+        assert_eq!(over_info_url.len(), MAX_PROVIDER_INFO_URL_LEN + 1);
+        let over_url_raw = sign_raw_json(serde_json::json!({
+            "typ": PROVIDER_FILTER_TYP,
+            "iss": issuer_did,
+            "name": "Oversized URL Seal",
+            "v": 4,
+            "iat": now_secs,
+            "info_url": over_info_url,
+            "member_count": 0,
+            "level_filters": {}
+        }));
+        assert!(matches!(
+            parse_and_verify_provider_filter(&over_url_raw, now_secs),
+            Err(WotError::LimitExceeded(_))
         ));
     }
 }
