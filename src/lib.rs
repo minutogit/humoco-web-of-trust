@@ -26,9 +26,10 @@ pub use identity::{
     extract_verifying_key,
 };
 pub use provider_filter::{
-    BinaryFuse64, EncodedBinaryFuse64, MAX_PROVIDER_FILTER_RAW_LEN, PROVIDER_FILTER_TYP,
-    ProviderFilterPayload, SignedProviderFilter, StoredProviderFilter,
-    create_and_sign_provider_filter, hash_member_did, mix64, parse_and_verify_provider_filter,
+    BinaryFuse64, EncodedBinaryFuse64, MAX_PROVIDER_DESCRIPTION_CHARS, MAX_PROVIDER_FILTER_RAW_LEN,
+    MAX_PROVIDER_INFO_URL_LEN, PROVIDER_FILTER_TYP, ProviderFilterMetadata, ProviderFilterPayload,
+    SignedProviderFilter, StoredProviderFilter, create_and_sign_provider_filter, hash_member_did,
+    mix64, parse_and_verify_provider_filter,
 };
 pub use register::{OwnTrustEntry, SentRecord, TrustRegister, WotPolicy};
 pub use scorer::{

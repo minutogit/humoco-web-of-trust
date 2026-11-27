@@ -8,7 +8,7 @@ use humoco_wot::identity::{
     Did, Ed25519WotSigner, WotSigner, canonicalize_did, did_from_verifying_key,
     extract_verifying_key,
 };
-use humoco_wot::provider_filter::create_and_sign_provider_filter;
+use humoco_wot::provider_filter::{ProviderFilterMetadata, create_and_sign_provider_filter};
 use humoco_wot::register::{TrustRegister, WotPolicy};
 use humoco_wot::sd_jwt::{
     DECOY_BUCKET_MULTIPLE, create_and_sign_sd_jwt, encode_disclosure, parse_and_verify_sd_jwt,
@@ -1437,7 +1437,12 @@ fn test_18_sync_package_size_limit_continue_behavior() {
     let tight_limit = base_len + own_len + small_len + 10;
 
     let (pkg, receipt) = reg
-        .prepare_sync_package(Some(&did_dave), Some(tight_limit), true, SyncScope::WithThirdParty)
+        .prepare_sync_package(
+            Some(&did_dave),
+            Some(tight_limit),
+            true,
+            SyncScope::WithThirdParty,
+        )
         .unwrap();
 
     // Verify Large list was evaluated first and skipped, but Small list was still included via continue!
@@ -1472,7 +1477,10 @@ fn test_19_provider_filter_integration_and_voucher_evaluation() {
         "Regional Handwerker Verband",
         10,
         now_secs,
-        Some("https://verband.org/registry".to_string()),
+        ProviderFilterMetadata {
+            source_url: Some("https://verband.org/registry".to_string()),
+            ..Default::default()
+        },
         &members,
     )
     .expect("create provider filter");
@@ -1544,7 +1552,7 @@ fn test_19_provider_filter_integration_and_voucher_evaluation() {
         "Regional Handwerker Verband",
         9,
         now_secs,
-        None,
+        ProviderFilterMetadata::default(),
         &members,
     )
     .unwrap();
@@ -1559,7 +1567,7 @@ fn test_19_provider_filter_integration_and_voucher_evaluation() {
         "Regional Handwerker Verband",
         11,
         now_secs,
-        None,
+        ProviderFilterMetadata::default(),
         &members,
     )
     .unwrap();
@@ -1579,7 +1587,7 @@ fn test_19_provider_filter_integration_and_voucher_evaluation() {
         "Regional Handwerker Verband",
         11,
         now_secs,
-        None,
+        ProviderFilterMetadata::default(),
         &[(did_other, 3)],
     )
     .unwrap();
@@ -2834,7 +2842,10 @@ fn test_30_ephemeral_voucher_overlay_positive_and_immutability() {
     assert_eq!(reg_alice.own_contacts, contacts_before);
     assert_eq!(reg_alice.sent_log, sent_before);
     assert_eq!(
-        reg_alice.evaluate_did(&did_bob, Some(now_secs)).unwrap().score,
+        reg_alice
+            .evaluate_did(&did_bob, Some(now_secs))
+            .unwrap()
+            .score,
         eval_before.score
     );
 }

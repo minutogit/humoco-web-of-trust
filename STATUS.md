@@ -7,6 +7,12 @@ last_updated: "2026-11-27"
 blocks: []
 blocked_by: []
 priority_tasks:
+  - id: "WOT-017"
+    title: "Provider Filter Seal Metadata (`description` & `info_url`) and ADR-08 Finalization"
+    status: "done"
+    priority: "medium"
+    depends_on: ["WOT-010"]
+    description: "Added optional forward-compatible `description` (<= 500 chars, single-line plain text without control/Bidi chars) and `info_url` (strict ASCII `https://`, <= 2048 bytes, no `@` userinfo) to `ProviderFilterPayload` with `ProviderFilterMetadata` builder input and shared validation across sign/parse paths, finalized ADR-08 scope/privacy documentation, and verified all unit/integration/proptest suites + wasm32 check."
   - id: "WOT-016"
     title: "Explicit SyncScope::OwnListOnly & Ephemeral WoT Overlay (Payment Requests)"
     status: "done"

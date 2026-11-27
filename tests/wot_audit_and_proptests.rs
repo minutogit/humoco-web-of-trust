@@ -8,10 +8,10 @@ use humoco_wot::{
     BinaryFuse64, Did, Ed25519WotSigner, EgoGraphCache, EncodedBinaryFuse64, KEY_SUCCESSOR_DOMAIN,
     KeyRotationReason, KeySuccessorAttestation, LOCK_RECEIPT_DOMAIN, MAX_CLOCK_SKEW_SECS,
     MAX_PROVIDER_FILTER_RAW_LEN, MAX_SD_ENTRIES, MAX_SD_JWT_RAW_LEN, MAX_VERSION_AHEAD_SECS,
-    PROVIDER_FILTER_TYP, ProviderFilterPayload, SD_JWT_ALG, SD_JWT_TYP, SdJwtHeader, SdJwtPayload,
-    ServerOffenderList, ServerOffenderRecord, SignedProviderFilter, TrustRegister,
-    WotEquivocationProof, WotError, WotLockDelegation, WotLockReceipt, WotLockReceiptKind,
-    WotPolicy, WotSigner, WotSyncPackage, canonicalize_did, compute_digest128,
+    PROVIDER_FILTER_TYP, ProviderFilterMetadata, ProviderFilterPayload, SD_JWT_ALG, SD_JWT_TYP,
+    SdJwtHeader, SdJwtPayload, ServerOffenderList, ServerOffenderRecord, SignedProviderFilter,
+    TrustRegister, WotEquivocationProof, WotError, WotLockDelegation, WotLockReceipt,
+    WotLockReceiptKind, WotPolicy, WotSigner, WotSyncPackage, canonicalize_did, compute_digest128,
     create_and_sign_provider_filter, create_and_sign_sd_jwt, did_from_verifying_key,
     encode_disclosure, evaluate_trust, exact_path_union_prob, hash_member_did, mix64,
     parse_and_verify_provider_filter, parse_and_verify_sd_jwt, peek_unverified_issuer,
@@ -458,6 +458,8 @@ fn test_wot_f5_provider_filter_canonical_iss_and_pretty_json_reimport() {
         v: 1,
         iat: now_secs,
         source_url: None,
+        description: None,
+        info_url: None,
         member_count: 1,
         level_filters: empty_levels,
     };
@@ -473,7 +475,7 @@ fn test_wot_f5_provider_filter_canonical_iss_and_pretty_json_reimport() {
         "Test Verband",
         7,
         now_secs,
-        None,
+        ProviderFilterMetadata::default(),
         &[(did_member.clone(), 2)],
     )
     .unwrap();
@@ -498,7 +500,7 @@ fn test_wot_f5_provider_filter_canonical_iss_and_pretty_json_reimport() {
         "Test Verband",
         7,
         now_secs,
-        None,
+        ProviderFilterMetadata::default(),
         &[(did_other, 2)],
     )
     .unwrap();
@@ -1126,7 +1128,7 @@ fn test_sd_jwt_and_provider_filter_security_boundaries() {
             "Bad0",
             1,
             now_secs,
-            None,
+            ProviderFilterMetadata::default(),
             &[(did_peer.clone(), 0)]
         ),
         Err(WotError::InvalidTrustLevel(0))
@@ -1137,7 +1139,7 @@ fn test_sd_jwt_and_provider_filter_security_boundaries() {
             "Bad4",
             1,
             now_secs,
-            None,
+            ProviderFilterMetadata::default(),
             &[(did_peer.clone(), 4)]
         ),
         Err(WotError::InvalidTrustLevel(4))
@@ -1148,7 +1150,7 @@ fn test_sd_jwt_and_provider_filter_security_boundaries() {
         "Skew",
         now_secs + MAX_VERSION_AHEAD_SECS,
         now_secs + MAX_CLOCK_SKEW_SECS,
-        None,
+        ProviderFilterMetadata::default(),
         &[],
     )
     .unwrap();
@@ -1159,7 +1161,7 @@ fn test_sd_jwt_and_provider_filter_security_boundaries() {
         "Skew",
         1,
         now_secs + MAX_CLOCK_SKEW_SECS + 1,
-        None,
+        ProviderFilterMetadata::default(),
         &[],
     )
     .unwrap();
@@ -1173,7 +1175,7 @@ fn test_sd_jwt_and_provider_filter_security_boundaries() {
         "Skew",
         now_secs + MAX_VERSION_AHEAD_SECS + 1,
         now_secs,
-        None,
+        ProviderFilterMetadata::default(),
         &[],
     )
     .unwrap();
@@ -1194,6 +1196,8 @@ fn test_sd_jwt_and_provider_filter_security_boundaries() {
                 v: 1,
                 iat: now_secs,
                 source_url: None,
+                description: None,
+                info_url: None,
                 member_count: 0,
                 level_filters: levels,
             },
@@ -1242,14 +1246,24 @@ fn test_sync_delta_third_party_skip_and_reciprocity_dirty_flag() {
 
     // Prepare sync package for Carol -> commits Me, Bob, and Carol to sent_log[Carol]
     let (pkg1, rcpt1) = reg_me
-        .prepare_sync_package(Some(&did_carol), None, false, humoco_wot::SyncScope::WithThirdParty)
+        .prepare_sync_package(
+            Some(&did_carol),
+            None,
+            false,
+            humoco_wot::SyncScope::WithThirdParty,
+        )
         .unwrap();
     assert_eq!(pkg1.lists.len(), 3);
     reg_me.commit_sync_receipt(rcpt1, now_secs + 2);
 
     // Second incremental prepare -> 0 lists because both Me and Bob match sent_log!
     let (pkg2, _) = reg_me
-        .prepare_sync_package(Some(&did_carol), None, false, humoco_wot::SyncScope::WithThirdParty)
+        .prepare_sync_package(
+            Some(&did_carol),
+            None,
+            false,
+            humoco_wot::SyncScope::WithThirdParty,
+        )
         .unwrap();
     assert!(pkg2.lists.is_empty());
 

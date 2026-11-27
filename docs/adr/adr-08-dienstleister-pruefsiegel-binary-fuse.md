@@ -47,6 +47,8 @@ pub struct ProviderFilterPayload {
     pub v: u64,
     pub iat: u64,
     pub source_url: Option<String>,
+    pub description: Option<String>,
+    pub info_url: Option<String>,
     pub member_count: u32,
     /// Vertrauensstufe (1..=3) -> Kodierter 64-Bit Binary Fuse Filter
     pub level_filters: BTreeMap<u8, EncodedBinaryFuse64>,
@@ -57,6 +59,9 @@ pub struct ProviderFilterPayload {
 * `name`: Klarschriftname der Organisation (z. B. `"Bio-Verband Deutschland"`).
 * `v`: Monotone Versionsnummer (Anti-Rollback-Schutz).
 * `iat`: Ausstellungszeitpunkt in Unix-Sekunden (für Altersdämpfung).
+* `source_url`: Optionale Update-URL für bewussten manuellen Refresh in der App.
+* `description`: Optionale menschenlesbare Kurzbeschreibung (einzeiliger Klartext, max. 500 Unicode-Zeichen, ohne Steuer- oder Bidi-Override-Zeichen) für Mitgliedschaftskriterien, Solidarfonds- oder Käuferschutz-Hinweise.
+* `info_url`: Optionale `https://`-Infoseite (max. 2048 Bytes, ASCII-only ohne `@`-Userinfo) ausschließlich zum bewussten Anklicken durch den Nutzer — wird niemals automatisch im Hintergrund abgerufen.
 * `member_count`: Anzahl der enthaltenen zertifizierten Identitäten.
 * `level_filters`: Getrennte Filter für die jeweiligen HuMoCo-Vertrauensstufen (1 = 30 %, 2 = 60 %, 3 = 85 %).
 
@@ -165,3 +170,25 @@ Nutzer können ihr Weiterleitungs-Limit für eigene Kontakte über `set_own_list
 * **Sicherheits-Invariante:** `max_eval_depth` und `max_import_depth` werden **niemals verkleinert** (bleiben mindestens 5).
 
 Dadurch ist garantiert, dass selbst bei einem restriktiven Weiterleitungslimit von `1 Hop` mehrgliedrige Bürgschafts- und Verbandsbrücken (2 bis 3 Hops) lokal fehlerfrei und ohne Unterbrechung ausgewertet werden.
+
+---
+
+## 7. Abgrenzung, Architektur-Invarianten & Datenschutz-Einordnung
+
+### 7.1 Bewusst reines Prüf-/Mitgliedschaftssiegel (keine maschinelle Versicherungslogik)
+
+`wot-provider-filter+v1` ist bewusst ein reines **Prüf- und Mitgliedschaftssiegel** ohne strukturierte Deckungs-, Betrags- oder Versicherungslogik im Datenformat:
+* **Einsatzfelder für `ADR-08`-Prüfsiegel:** Verbände, Handwerkskammern, Genossenschaften, Solidarfonds, Kautions-Pools und Käuferschutz-Siegel, die ihre Prüfung oder freiwilligen Konditionen menschenlesbar über `description` und `info_url` erklären. Der Ersteller schöpft seine Gutscheine weiterhin vollständig privat und offline.
+* **Einsatzfelder für direkte Layer-1-Bürgschaften (`VoucherSignature` + `Tx_claim`):** Harte Einzel-Ausfallversicherungen mit exakt begrenztem Kumulrisiko und laufzeitgebundener Einlösungsverpflichtung pro Schein zeichnen direkt als Bürge auf dem L1-Gutschein.
+
+### 7.2 `1 DID = 1 Siegel`
+
+Jeder Aussteller-Schlüssel (`iss`) repräsentiert genau **ein** Prüfsiegel. Möchte eine Organisation mehrere getrennte Stufen- oder Sparten-Siegel (z. B. *Basismitglied* vs. *Kautions-Fonds*) vergeben, nutzt sie dafür getrennte `did:key`-Identitäten.
+
+### 7.3 Vorwärtskompatibilität
+
+Die Signatur im äußeren Umschlag (`SignedProviderFilter`) schützt `payload_b64.as_bytes()`, und `ProviderFilterPayload` verzichtet bewusst auf `#[serde(deny_unknown_fields)]`. Optionale Ergänzungen wie `description` und `info_url` nutzen `#[serde(default, skip_serializing_if = "Option::is_none")]`, sodass bestehende ältere Siegel ohne Neuausstellung gültig bleiben und zukünftige optionale Felder abwärtskompatibel gelesen werden können.
+
+### 7.4 Ehrliche Datenschutz-Einordnung
+
+Ein `BinaryFuse64`-Filter enthält **kein** Klartext-Verzeichnis von Namen oder Adressen; ohne Kenntnis einer konkreten `did:key` lassen sich keine Mitglieder aus der Datei extrahieren. Gleichzeitig wirkt der Filter für **bereits bekannte** `did:key`-Identitäten bewusst als lokales $O(1)$-Membership-Oracle (*„Ist diese bekannte Person in Version `v` auf Stufe `1..=3` enthalten?“*) — genau das ermöglicht die blitzschnelle Offline-Prüfung ohne Server-Abfrage.

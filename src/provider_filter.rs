@@ -16,6 +16,12 @@ pub const PROVIDER_FILTER_TYP: &str = "wot-provider-filter+v1";
 /// Maximum raw payload size allowed for provider filters (8 MB).
 pub const MAX_PROVIDER_FILTER_RAW_LEN: usize = 8 * 1024 * 1024;
 
+/// Maximum character count allowed for `ProviderFilterPayload.description`.
+pub const MAX_PROVIDER_DESCRIPTION_CHARS: usize = 500;
+
+/// Maximum byte length allowed for `ProviderFilterPayload.info_url`.
+pub const MAX_PROVIDER_INFO_URL_LEN: usize = 2048;
+
 /// Maximum number of keys accepted by [`BinaryFuse64::build`].
 const MAX_BINARY_FUSE_KEYS: usize = 10_000_000;
 
@@ -347,6 +353,17 @@ pub struct EncodedBinaryFuse64 {
     pub fingerprints_b64: String,
 }
 
+/// Optional human-readable metadata attached to a signed provider filter.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderFilterMetadata {
+    /// Optional HTTPS update endpoint for explicit manual refresh.
+    pub source_url: Option<String>,
+    /// Optional single-line plain-text summary (max `MAX_PROVIDER_DESCRIPTION_CHARS`).
+    pub description: Option<String>,
+    /// Optional strict `https://` URL for click-only conditions/info viewing.
+    pub info_url: Option<String>,
+}
+
 /// Unsigned provider filter payload describing certified member levels.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProviderFilterPayload {
@@ -357,9 +374,97 @@ pub struct ProviderFilterPayload {
     pub iat: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info_url: Option<String>,
     pub member_count: u32,
     /// Trust level (1..=3) -> Encoded BinaryFuse64 filter
     pub level_filters: BTreeMap<u8, EncodedBinaryFuse64>,
+}
+
+fn is_bidi_override(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+fn validate_provider_metadata(
+    description: Option<&str>,
+    info_url: Option<&str>,
+) -> Result<(), WotError> {
+    if let Some(desc) = description {
+        if desc.chars().count() > MAX_PROVIDER_DESCRIPTION_CHARS {
+            return Err(WotError::LimitExceeded(format!(
+                "Provider description exceeds {} characters",
+                MAX_PROVIDER_DESCRIPTION_CHARS
+            )));
+        }
+        if desc.trim().is_empty() {
+            return Err(WotError::Serialization(
+                "Provider description must not be empty or whitespace-only".to_string(),
+            ));
+        }
+        if desc.chars().any(|c| c.is_control() || is_bidi_override(c)) {
+            return Err(WotError::Serialization(
+                "Provider description must not contain control or bidirectional override characters"
+                    .to_string(),
+            ));
+        }
+    }
+
+    if let Some(url) = info_url {
+        if url.len() > MAX_PROVIDER_INFO_URL_LEN {
+            return Err(WotError::LimitExceeded(format!(
+                "Provider info_url exceeds {} bytes",
+                MAX_PROVIDER_INFO_URL_LEN
+            )));
+        }
+        if !url.bytes().all(|b| (0x21..=0x7E).contains(&b)) {
+            return Err(WotError::Serialization(
+                "Provider info_url must contain printable ASCII characters only".to_string(),
+            ));
+        }
+        let Some(rest) = url.strip_prefix("https://") else {
+            return Err(WotError::Serialization(
+                "Provider info_url must start with lowercase https://".to_string(),
+            ));
+        };
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if authority.is_empty() || authority.contains('@') {
+            return Err(WotError::Serialization(
+                "Provider info_url must have a valid host without userinfo".to_string(),
+            ));
+        }
+        let host = match authority.rsplit_once(':') {
+            Some((h, port_str)) => {
+                if h.contains(':') {
+                    return Err(WotError::Serialization(
+                        "Provider info_url host must not contain raw colons".to_string(),
+                    ));
+                }
+                let port: u16 = port_str.parse().map_err(|_| {
+                    WotError::Serialization("Provider info_url has invalid port".to_string())
+                })?;
+                if port == 0 {
+                    return Err(WotError::Serialization(
+                        "Provider info_url port must be >= 1".to_string(),
+                    ));
+                }
+                h
+            }
+            None => authority,
+        };
+        if !host.contains('.')
+            || host.starts_with('.')
+            || host.ends_with('.')
+            || host.contains("..")
+        {
+            return Err(WotError::Serialization(
+                "Provider info_url host must be a valid domain name".to_string(),
+            ));
+        }
+    }
+
+    Ok(())
 }
 
 /// Signed wire format for provider filters.
@@ -414,10 +519,14 @@ pub fn create_and_sign_provider_filter<S: WotSigner>(
     name: &str,
     v: u64,
     iat: u64,
-    source_url: Option<String>,
+    metadata: ProviderFilterMetadata,
     members: &[(Did, u8)],
 ) -> Result<String, WotError> {
     let signer_did = canonicalize_did(signer.did())?;
+    validate_provider_metadata(
+        metadata.description.as_deref(),
+        metadata.info_url.as_deref(),
+    )?;
 
     // Group members by level (1..=3)
     let mut level_members: BTreeMap<u8, Vec<u64>> = BTreeMap::new();
@@ -442,7 +551,9 @@ pub fn create_and_sign_provider_filter<S: WotSigner>(
         name: name.to_string(),
         v,
         iat,
-        source_url,
+        source_url: metadata.source_url,
+        description: metadata.description,
+        info_url: metadata.info_url,
         member_count: members.len() as u32,
         level_filters,
     };
@@ -508,6 +619,8 @@ pub fn parse_and_verify_provider_filter(
     let sig = Signature::from_slice(&sig_bytes).map_err(|_| WotError::InvalidSignature)?;
     vk.verify_strict(signed.payload_b64.as_bytes(), &sig)
         .map_err(|_| WotError::InvalidSignature)?;
+
+    validate_provider_metadata(payload.description.as_deref(), payload.info_url.as_deref())?;
 
     // Timestamp verification
     if payload.iat > now_secs.saturating_add(MAX_CLOCK_SKEW_SECS) {
@@ -640,7 +753,10 @@ mod tests {
             "Bio-Verband Deutschland",
             1,
             now_secs,
-            Some("https://bio-verband.de/seal".to_string()),
+            ProviderFilterMetadata {
+                source_url: Some("https://bio-verband.de/seal".to_string()),
+                ..Default::default()
+            },
             &members,
         )
         .expect("create provider filter");
@@ -658,6 +774,229 @@ mod tests {
         // Tampering test
         let mut tampered = raw_json.clone();
         tampered.replace_range(20..25, "XXXXX");
-        assert!(parse_and_verify_provider_filter(&tampered, now_secs).is_err());
+        assert!(matches!(
+            parse_and_verify_provider_filter(&tampered, now_secs),
+            Err(WotError::Serialization(_) | WotError::InvalidSignature)
+        ));
+    }
+
+    #[test]
+    fn test_provider_filter_metadata_roundtrip_and_description_bounds() {
+        let (signer, _) = create_test_signer();
+        let (_, member_alice) = create_test_signer();
+        let now_secs = 1_700_000_000;
+
+        // 500 Unicode chars (multi-byte UTF-8) must succeed
+        let desc_500 = "ä".repeat(MAX_PROVIDER_DESCRIPTION_CHARS);
+        assert_eq!(desc_500.chars().count(), 500);
+        let info = "https://bio-verband.de:8443/siegel?info=1#terms".to_string();
+
+        let raw = create_and_sign_provider_filter(
+            &signer,
+            "Solidarfonds Süd",
+            1,
+            now_secs,
+            ProviderFilterMetadata {
+                source_url: Some("https://bio-verband.de/filter.json".to_string()),
+                description: Some(desc_500.clone()),
+                info_url: Some(info.clone()),
+            },
+            &[(member_alice, 2)],
+        )
+        .expect("500 unicode char description and valid https info_url must sign");
+
+        let parsed = parse_and_verify_provider_filter(&raw, now_secs)
+            .expect("valid metadata must parse and verify");
+        assert_eq!(
+            parsed.payload.description.as_deref(),
+            Some(desc_500.as_str())
+        );
+        assert_eq!(parsed.payload.info_url.as_deref(), Some(info.as_str()));
+
+        // 501 chars must fail with LimitExceeded
+        let desc_501 = "ä".repeat(MAX_PROVIDER_DESCRIPTION_CHARS + 1);
+        assert!(matches!(
+            create_and_sign_provider_filter(
+                &signer,
+                "Solidarfonds Süd",
+                2,
+                now_secs,
+                ProviderFilterMetadata {
+                    description: Some(desc_501),
+                    ..Default::default()
+                },
+                &[],
+            ),
+            Err(WotError::LimitExceeded(_))
+        ));
+
+        // Whitespace-only, control chars (\n, \r, \0), and Bidi overrides must fail with Serialization
+        for bad_desc in [
+            "   \t ",
+            "Line1\nLine2",
+            "Line1\rLine2",
+            "Null\0Byte",
+            "Spoof\u{202E}txt",
+        ] {
+            assert!(
+                matches!(
+                    create_and_sign_provider_filter(
+                        &signer,
+                        "Solidarfonds Süd",
+                        3,
+                        now_secs,
+                        ProviderFilterMetadata {
+                            description: Some(bad_desc.to_string()),
+                            ..Default::default()
+                        },
+                        &[],
+                    ),
+                    Err(WotError::Serialization(_))
+                ),
+                "Expected Serialization error for description {:?}",
+                bad_desc
+            );
+        }
+    }
+
+    #[test]
+    fn test_provider_filter_info_url_validation_and_tamper_resistance() {
+        let (signer, _) = create_test_signer();
+        let now_secs = 1_700_000_000;
+
+        for bad_url in [
+            "http://bio-verband.de/info",
+            "HTTPS://bio-verband.de/info",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "https://trusted.de@evil.com/phish",
+            "https://bio-verband.de/has space",
+            "https://biö-verband.de/homoglyph",
+            "https://bio-verband.de:0/port",
+            "https://bio-verband.de:99999/port",
+            "https://bio-verband.de:abc/port",
+            "https://",
+            "https://localhost/seal",
+            "https://.bio-verband.de",
+            "https://bio..verband.de",
+        ] {
+            assert!(
+                matches!(
+                    create_and_sign_provider_filter(
+                        &signer,
+                        "Verband",
+                        1,
+                        now_secs,
+                        ProviderFilterMetadata {
+                            info_url: Some(bad_url.to_string()),
+                            ..Default::default()
+                        },
+                        &[],
+                    ),
+                    Err(WotError::Serialization(_))
+                ),
+                "Expected Serialization error for info_url {:?}",
+                bad_url
+            );
+        }
+
+        let over_url = format!(
+            "https://example.org/{}",
+            "a".repeat(MAX_PROVIDER_INFO_URL_LEN)
+        );
+        assert!(matches!(
+            create_and_sign_provider_filter(
+                &signer,
+                "Verband",
+                1,
+                now_secs,
+                ProviderFilterMetadata {
+                    info_url: Some(over_url),
+                    ..Default::default()
+                },
+                &[],
+            ),
+            Err(WotError::LimitExceeded(_))
+        ));
+
+        // Tampering with signed description/info_url payload without re-signing must fail with InvalidSignature
+        let raw = create_and_sign_provider_filter(
+            &signer,
+            "Verband",
+            1,
+            now_secs,
+            ProviderFilterMetadata {
+                description: Some("Original".to_string()),
+                info_url: Some("https://verband.example/info".to_string()),
+                ..Default::default()
+            },
+            &[],
+        )
+        .unwrap();
+        let mut envelope: SignedProviderFilter = serde_json::from_str(&raw).unwrap();
+        let payload_bytes = URL_SAFE_NO_PAD.decode(&envelope.payload_b64).unwrap();
+        let mut payload: ProviderFilterPayload = serde_json::from_slice(&payload_bytes).unwrap();
+        payload.description = Some("Manipuliert".to_string());
+        envelope.payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap());
+        let tampered_raw = serde_json::to_string(&envelope).unwrap();
+        assert!(matches!(
+            parse_and_verify_provider_filter(&tampered_raw, now_secs),
+            Err(WotError::InvalidSignature)
+        ));
+    }
+
+    #[test]
+    fn test_provider_filter_forward_compatibility_and_parse_gate_validation() {
+        let (signer, issuer_did) = create_test_signer();
+        let now_secs = 1_700_000_000;
+
+        // Legacy payload JSON without description/info_url AND with a future unknown field
+        let legacy_json = serde_json::json!({
+            "typ": PROVIDER_FILTER_TYP,
+            "iss": issuer_did,
+            "name": "Legacy Verband",
+            "v": 1,
+            "iat": now_secs,
+            "member_count": 0,
+            "level_filters": {},
+            "future_extension_field": "ignored_by_v1"
+        });
+        let payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&legacy_json).unwrap());
+        let signature_b64 = URL_SAFE_NO_PAD.encode(signer.sign(payload_b64.as_bytes()));
+        let signed = serde_json::to_string(&SignedProviderFilter {
+            typ: PROVIDER_FILTER_TYP.to_string(),
+            payload_b64,
+            signature_b64,
+        })
+        .unwrap();
+        let parsed = parse_and_verify_provider_filter(&signed, now_secs)
+            .expect("legacy payload with unknown future field must verify");
+        assert_eq!(parsed.payload.description, None);
+        assert_eq!(parsed.payload.info_url, None);
+
+        // Even a validly signed payload with invalid metadata must be rejected at parse time
+        let bad_signed_payload = serde_json::json!({
+            "typ": PROVIDER_FILTER_TYP,
+            "iss": issuer_did,
+            "name": "Malicious Seal",
+            "v": 2,
+            "iat": now_secs,
+            "description": "Line1\nLine2",
+            "info_url": "http://insecure.example",
+            "member_count": 0,
+            "level_filters": {}
+        });
+        let bad_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&bad_signed_payload).unwrap());
+        let bad_sig = URL_SAFE_NO_PAD.encode(signer.sign(bad_b64.as_bytes()));
+        let bad_raw = serde_json::to_string(&SignedProviderFilter {
+            typ: PROVIDER_FILTER_TYP.to_string(),
+            payload_b64: bad_b64,
+            signature_b64: bad_sig,
+        })
+        .unwrap();
+        assert!(matches!(
+            parse_and_verify_provider_filter(&bad_raw, now_secs),
+            Err(WotError::Serialization(_))
+        ));
     }
 }
