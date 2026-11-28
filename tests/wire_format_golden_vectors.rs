@@ -2,8 +2,9 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::SigningKey;
 use humoco_wot::{
-    Ed25519WotSigner, SD_JWT_ALG, SD_JWT_TYP, TrustRegister, WotError, WotPolicy, WotSigner,
-    WotSyncPackage, parse_and_verify_provider_filter, parse_and_verify_sd_jwt,
+    Ed25519WotSigner, MAX_VERSION_AHEAD_SECS, SD_JWT_ALG, SD_JWT_TYP, TrustRegister, WotError,
+    WotPolicy, WotSigner, WotSyncPackage, parse_and_verify_provider_filter,
+    parse_and_verify_sd_jwt,
 };
 use serde_json::json;
 
@@ -101,11 +102,10 @@ fn tolerant_v1_x_extra_fields_preserve_signed_wot_objects() {
 }
 
 #[test]
-fn reject_future_v2_and_zero_versions_in_wot() {
+fn reject_future_v2_and_zero_sync_package_versions_in_wot() {
     let signer = Ed25519WotSigner::new(SigningKey::from_bytes(&[7u8; 32])).unwrap();
-
-    // 1. WotSyncPackage format_version = 2 -> UnsupportedFutureFormat; format_version = 0 -> MalformedSdJwt
     let mut reg = TrustRegister::new(signer.did(), WotPolicy::default()).unwrap();
+
     let future_pkg = WotSyncPackage {
         format_version: 2,
         lists: vec![],
@@ -119,6 +119,7 @@ fn reject_future_v2_and_zero_versions_in_wot() {
             max_supported: 1,
         }
     );
+
     let zero_pkg = WotSyncPackage {
         format_version: 0,
         lists: vec![],
@@ -128,8 +129,12 @@ fn reject_future_v2_and_zero_versions_in_wot() {
             .unwrap_err(),
         WotError::MalformedSdJwt(_)
     ));
+}
 
-    // 2. Future SD-JWT typ & future alg
+#[test]
+fn reject_future_and_malformed_sd_jwt_headers_and_future_version_timestamps() {
+    let signer = Ed25519WotSigner::new(SigningKey::from_bytes(&[7u8; 32])).unwrap();
+
     let future_typ_jwt = sign_raw_sd_jwt(
         &signer,
         json!({ "alg": SD_JWT_ALG, "typ": "wot-trustlist+v2" }),
@@ -149,6 +154,32 @@ fn reject_future_v2_and_zero_versions_in_wot() {
             max_supported: 1,
         }
     );
+
+    for bad_typ in [
+        "wot-trustlist+v0",
+        "wot-trustlist-alt+v1",
+        "unrelated+v2",
+        "bogus",
+    ] {
+        let bad_typ_jwt = sign_raw_sd_jwt(
+            &signer,
+            json!({ "alg": SD_JWT_ALG, "typ": bad_typ }),
+            json!({
+                "iss": signer.did(),
+                "v": FROZEN_NOW_SECS,
+                "iat": FROZEN_NOW_SECS,
+                "max_hops": 2,
+                "_sd": []
+            }),
+        );
+        assert!(
+            matches!(
+                parse_and_verify_sd_jwt(&bad_typ_jwt, FROZEN_NOW_SECS).unwrap_err(),
+                WotError::MalformedSdJwt(_)
+            ),
+            "bad_typ '{bad_typ}' must yield MalformedSdJwt"
+        );
+    }
 
     let future_alg_jwt = sign_raw_sd_jwt(
         &signer,
@@ -170,7 +201,45 @@ fn reject_future_v2_and_zero_versions_in_wot() {
         }
     );
 
-    // 3. Future ProviderFilter typ
+    // Positive baseline at exact MAX_VERSION_AHEAD_SECS boundary vs limit + 1
+    let ok_v_jwt = sign_raw_sd_jwt(
+        &signer,
+        json!({ "alg": SD_JWT_ALG, "typ": SD_JWT_TYP }),
+        json!({
+            "iss": signer.did(),
+            "v": FROZEN_NOW_SECS + MAX_VERSION_AHEAD_SECS,
+            "iat": FROZEN_NOW_SECS,
+            "max_hops": 2,
+            "_sd": []
+        }),
+    );
+    parse_and_verify_sd_jwt(&ok_v_jwt, FROZEN_NOW_SECS)
+        .expect("SD-JWT with v == now + MAX_VERSION_AHEAD_SECS must be accepted");
+
+    let ahead_v_jwt = sign_raw_sd_jwt(
+        &signer,
+        json!({ "alg": SD_JWT_ALG, "typ": SD_JWT_TYP }),
+        json!({
+            "iss": signer.did(),
+            "v": FROZEN_NOW_SECS + MAX_VERSION_AHEAD_SECS + 1,
+            "iat": FROZEN_NOW_SECS,
+            "max_hops": 2,
+            "_sd": []
+        }),
+    );
+    assert_eq!(
+        parse_and_verify_sd_jwt(&ahead_v_jwt, FROZEN_NOW_SECS).unwrap_err(),
+        WotError::FutureTimestamp {
+            claim_secs: FROZEN_NOW_SECS + MAX_VERSION_AHEAD_SECS + 1,
+            now_secs: FROZEN_NOW_SECS,
+        }
+    );
+}
+
+#[test]
+fn reject_future_and_malformed_provider_filter_outer_and_inner_typ() {
+    let signer = Ed25519WotSigner::new(SigningKey::from_bytes(&[7u8; 32])).unwrap();
+
     let future_pf = json!({
         "typ": "wot-provider-filter+v2",
         "payload_b64": "e30",
@@ -184,4 +253,77 @@ fn reject_future_v2_and_zero_versions_in_wot() {
             max_supported: 1,
         }
     );
+
+    for bad_outer_typ in [
+        "wot-provider-filter+v0",
+        "wot-provider-filter-alt+v1",
+        "unrelated+v2",
+        "bogus",
+    ] {
+        let bad_outer_pf = json!({
+            "typ": bad_outer_typ,
+            "payload_b64": "e30",
+            "signature_b64": "AAAA"
+        });
+        assert!(
+            matches!(
+                parse_and_verify_provider_filter(&bad_outer_pf.to_string(), FROZEN_NOW_SECS)
+                    .unwrap_err(),
+                WotError::Serialization(_)
+            ),
+            "bad_outer_typ '{bad_outer_typ}' must yield Serialization"
+        );
+    }
+
+    let make_signed_pf = |inner_typ: &str| {
+        let inner = json!({
+            "typ": inner_typ,
+            "iss": signer.did(),
+            "name": "Typ Matrix Filter",
+            "v": FROZEN_NOW_SECS,
+            "iat": FROZEN_NOW_SECS,
+            "member_count": 0,
+            "level_filters": {}
+        });
+        let payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&inner).unwrap());
+        let sig_b64 = URL_SAFE_NO_PAD.encode(signer.sign(payload_b64.as_bytes()));
+        json!({
+            "typ": "wot-provider-filter+v1",
+            "payload_b64": payload_b64,
+            "signature_b64": sig_b64
+        })
+        .to_string()
+    };
+
+    parse_and_verify_provider_filter(&make_signed_pf("wot-provider-filter+v1"), FROZEN_NOW_SECS)
+        .expect("ProviderFilter with matching inner typ v1 must verify");
+
+    for future_ver in [2u32, 3u32] {
+        let future_inner = format!("wot-provider-filter+v{future_ver}");
+        assert_eq!(
+            parse_and_verify_provider_filter(&make_signed_pf(&future_inner), FROZEN_NOW_SECS)
+                .unwrap_err(),
+            WotError::UnsupportedFutureFormat {
+                component: "ProviderFilter".to_string(),
+                found: future_ver,
+                max_supported: 1,
+            }
+        );
+    }
+
+    for bad_inner_typ in [
+        "wot-provider-filter+v0",
+        "wot-provider-filter-alt+v1",
+        "unrelated+v2",
+        "bogus",
+    ] {
+        assert!(
+            matches!(
+                parse_and_verify_provider_filter(&make_signed_pf(bad_inner_typ), FROZEN_NOW_SECS)
+                    .unwrap_err(),
+                WotError::Serialization(_)
+            ),
+            "bad_inner_typ '{bad_inner_typ}' must yield Serialization"
+        );
+    }
 }
