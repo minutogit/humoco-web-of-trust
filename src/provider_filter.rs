@@ -588,6 +588,16 @@ pub fn parse_and_verify_provider_filter(
     }
 
     let signed: SignedProviderFilter = serde_json::from_str(raw_json)?;
+    if signed.typ.starts_with("wot-provider-filter") && signed.typ != PROVIDER_FILTER_TYP {
+        let ver = crate::sd_jwt::extract_future_typ_version(&signed.typ);
+        if ver > 1 {
+            return Err(WotError::UnsupportedFutureFormat {
+                component: "ProviderFilter".to_string(),
+                found: ver,
+                max_supported: 1,
+            });
+        }
+    }
     if signed.typ != PROVIDER_FILTER_TYP {
         return Err(WotError::Serialization(format!(
             "Invalid provider filter typ: {}",
@@ -600,6 +610,16 @@ pub fn parse_and_verify_provider_filter(
         .map_err(|e| WotError::Serialization(format!("Invalid base64url payload: {}", e)))?;
     let payload: ProviderFilterPayload = serde_json::from_slice(&payload_bytes)?;
 
+    if payload.typ.starts_with("wot-provider-filter") && payload.typ != PROVIDER_FILTER_TYP {
+        let ver = crate::sd_jwt::extract_future_typ_version(&payload.typ);
+        if ver > 1 {
+            return Err(WotError::UnsupportedFutureFormat {
+                component: "ProviderFilter".to_string(),
+                found: ver,
+                max_supported: 1,
+            });
+        }
+    }
     if payload.typ != PROVIDER_FILTER_TYP {
         return Err(WotError::Serialization(format!(
             "Invalid provider filter payload typ: {}",

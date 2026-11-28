@@ -14,7 +14,19 @@ pub const MAX_SD_ENTRIES: usize = 256;
 pub const MAX_SD_JWT_RAW_LEN: usize = 65_536;
 pub const DECOY_BUCKET_MULTIPLE: usize = 8;
 pub const MAX_CLOCK_SKEW_SECS: u64 = 86_400; // 24 hours
+/// Wire format v1 invariant: monotonic list version `v` is bounded to Unix seconds
+/// (`v <= now_secs + MAX_VERSION_AHEAD_SECS`) across all issuers (`WotSdJwt` and `ProviderFilter`).
 pub const MAX_VERSION_AHEAD_SECS: u64 = 1_000_000;
+
+/// Extracts a `+v<N>` / `-v<N>` version number from a future `typ` string, defaulting to `2`.
+pub(crate) fn extract_future_typ_version(typ: &str) -> u32 {
+    if let Some((_, ver_str)) = typ.rsplit_once('v')
+        && let Ok(ver) = ver_str.parse::<u32>()
+    {
+        return ver;
+    }
+    2
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SdJwtHeader {
@@ -274,10 +286,36 @@ pub fn parse_and_verify_sd_jwt(raw: &str, now_secs: u64) -> Result<(Did, StoredS
     let header: SdJwtHeader = serde_json::from_slice(&header_bytes)
         .map_err(|e| WotError::MalformedSdJwt(format!("Header JSON error: {e}")))?;
 
-    if header.alg != SD_JWT_ALG || header.typ != SD_JWT_TYP {
+    if header.typ.starts_with("wot-trustlist") && header.typ != SD_JWT_TYP {
+        let ver = crate::sd_jwt::extract_future_typ_version(&header.typ);
+        if ver > 1 {
+            return Err(WotError::UnsupportedFutureFormat {
+                component: "WotSdJwt".to_string(),
+                found: ver,
+                max_supported: 1,
+            });
+        }
+        return Err(WotError::MalformedSdJwt("Unsupported typ".to_string()));
+    }
+    if header.typ != SD_JWT_TYP {
         return Err(WotError::MalformedSdJwt(
             "Unsupported alg or typ".to_string(),
         ));
+    }
+    if header.alg != SD_JWT_ALG {
+        if matches!(
+            header.alg.as_str(),
+            "" | "none" | "HS256" | "HS384" | "HS512"
+        ) {
+            return Err(WotError::MalformedSdJwt(
+                "Unsupported alg or typ".to_string(),
+            ));
+        }
+        return Err(WotError::UnsupportedFutureFormat {
+            component: "WotSdJwtAlg".to_string(),
+            found: 2,
+            max_supported: 1,
+        });
     }
 
     let payload_bytes = URL_SAFE_NO_PAD

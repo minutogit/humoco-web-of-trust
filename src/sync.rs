@@ -20,6 +20,9 @@ pub enum SyncScope {
     WithThirdParty,
 }
 
+/// Current supported format version for `WotSyncPackage`.
+pub const CURRENT_WOT_SYNC_FORMAT_VERSION: u8 = 1;
+
 /// Format of a synchronization gossip package containing SD-JWT trust lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WotSyncPackage {
@@ -580,9 +583,16 @@ impl TrustRegister {
         direct_sender_did: Option<&str>,
         now_secs: u64,
     ) -> Result<ImportStats, WotError> {
-        if package.format_version != 1 {
+        if package.format_version > CURRENT_WOT_SYNC_FORMAT_VERSION {
+            return Err(WotError::UnsupportedFutureFormat {
+                component: "WotSyncPackage".to_string(),
+                found: u32::from(package.format_version),
+                max_supported: u32::from(CURRENT_WOT_SYNC_FORMAT_VERSION),
+            });
+        }
+        if package.format_version == 0 {
             return Err(WotError::MalformedSdJwt(
-                "Unsupported package format version".to_string(),
+                "Unsupported package format version: 0".to_string(),
             ));
         }
 

@@ -50,6 +50,16 @@ pub enum WotError {
     /// Failure to serialize or deserialize data structures.
     #[error("Serialization error: {0}")]
     Serialization(String),
+
+    /// Input uses a newer major format/protocol version than this library supports.
+    #[error(
+        "Unsupported future {component} format version {found} (max supported: {max_supported}). Please update the app."
+    )]
+    UnsupportedFutureFormat {
+        component: String,
+        found: u32,
+        max_supported: u32,
+    },
 }
 
 impl From<serde_json::Error> for WotError {
