@@ -101,6 +101,7 @@ fn make_signed_receipt(
         child_lock,
         entry_hash,
         retain_until_quarter: 8060,
+        manifest_revision: 1,
         write_seq,
         bucket_head: [0x44; 32],
         recipient_nonce: [write_seq as u8; 32],
@@ -674,6 +675,7 @@ fn test_wire_kat_lock_receipt_delegation_and_offender_boundaries() {
             child_lock: [0x30; 32],
             entry_hash: [0x40; 32],
             retain_until_quarter: 0x1234,
+            manifest_revision: 2,
             write_seq: 0x0102_0304_0506_0708,
             bucket_head: [0x50; 32],
             recipient_nonce: [0x60; 32],
@@ -688,6 +690,7 @@ fn test_wire_kat_lock_receipt_delegation_and_offender_boundaries() {
         h.update(r.child_lock);
         h.update(r.entry_hash);
         h.update(r.retain_until_quarter.to_le_bytes());
+        h.update(r.manifest_revision.to_le_bytes());
         h.update(r.write_seq.to_le_bytes());
         h.update(r.bucket_head);
         h.update(r.recipient_nonce);
@@ -696,6 +699,10 @@ fn test_wire_kat_lock_receipt_delegation_and_offender_boundaries() {
         assert_eq!(r.digest(), expected_digest);
         r.sig = lock_sk.sign(&expected_digest).to_bytes();
         r.verify_signature().expect("valid receipt signature");
+
+        let mut t = r.clone();
+        t.manifest_revision ^= 1;
+        assert_eq!(t.verify_signature(), Err(WotError::InvalidSignature));
 
         // Tamper every significant field -> verify_signature MUST fail!
         let mut t = r.clone();

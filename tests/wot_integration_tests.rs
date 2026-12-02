@@ -2362,8 +2362,12 @@ fn test_27_server_offender_list_equivocation_and_delegation() {
 
     let now_secs = 1_795_000_000u64;
 
-    let make_signed_receipt =
-        |sk: &SigningKey, kind: WotLockReceiptKind, child_lock: [u8; 32], write_seq: u64| {
+    let make_signed_receipt_rev =
+        |sk: &SigningKey,
+         kind: WotLockReceiptKind,
+         child_lock: [u8; 32],
+         write_seq: u64,
+         manifest_revision: u64| {
             let mut r = WotLockReceipt {
                 kind,
                 lock_pub: sk.verifying_key().to_bytes(),
@@ -2372,6 +2376,7 @@ fn test_27_server_offender_list_equivocation_and_delegation() {
                 child_lock,
                 entry_hash: [0x33; 32],
                 retain_until_quarter: 8060,
+                manifest_revision,
                 write_seq,
                 bucket_head: [0x44; 32],
                 recipient_nonce: [write_seq as u8; 32],
@@ -2380,10 +2385,14 @@ fn test_27_server_offender_list_equivocation_and_delegation() {
             r.sig = sk.sign(&r.digest()).to_bytes();
             r
         };
+    let make_signed_receipt =
+        |sk: &SigningKey, kind: WotLockReceiptKind, child_lock: [u8; 32], write_seq: u64| {
+            make_signed_receipt_rev(sk, kind, child_lock, write_seq, 1)
+        };
 
     let rec_a = make_signed_receipt(&lock_sk, WotLockReceiptKind::FirstWrite, [0xA1; 32], 1);
     let rec_b_conflict =
-        make_signed_receipt(&lock_sk, WotLockReceiptKind::FirstWrite, [0xB2; 32], 2);
+        make_signed_receipt_rev(&lock_sk, WotLockReceiptKind::FirstWrite, [0xB2; 32], 2, 2);
     let rec_b_same = make_signed_receipt(&lock_sk, WotLockReceiptKind::FirstWrite, [0xA1; 32], 2);
     let rec_b_cs = make_signed_receipt(&lock_sk, WotLockReceiptKind::ConflictSeen, [0xB2; 32], 2);
 

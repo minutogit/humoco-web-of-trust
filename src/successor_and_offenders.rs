@@ -398,6 +398,7 @@ pub struct WotLockReceipt {
     #[serde(with = "serde_hex_32")]
     pub entry_hash: [u8; 32],
     pub retain_until_quarter: u16,
+    pub manifest_revision: u64,
     pub write_seq: u64,
     #[serde(with = "serde_hex_32")]
     pub bucket_head: [u8; 32],
@@ -408,7 +409,7 @@ pub struct WotLockReceipt {
 }
 
 impl WotLockReceipt {
-    /// Computes the exact 257-byte preimage SHA-256 digest (`HUMOCO_LOCK_RECEIPT_V1`).
+    /// Computes the exact 265-byte preimage SHA-256 digest (`HUMOCO_LOCK_RECEIPT_V1`).
     pub fn digest(&self) -> [u8; 32] {
         let mut hasher = Sha256::new();
         hasher.update(LOCK_RECEIPT_DOMAIN);
@@ -419,6 +420,7 @@ impl WotLockReceipt {
         hasher.update(self.child_lock);
         hasher.update(self.entry_hash);
         hasher.update(self.retain_until_quarter.to_le_bytes());
+        hasher.update(self.manifest_revision.to_le_bytes());
         hasher.update(self.write_seq.to_le_bytes());
         hasher.update(self.bucket_head);
         hasher.update(self.recipient_nonce);
