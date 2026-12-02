@@ -136,10 +136,37 @@ impl EgoGraphCache {
         distances
     }
 
-    /// Shortest distance from `self_did` to a target DID.
+    /// Shortest distance from `self_did` to a target DID (canonicalizing prefixed `user_id` inputs).
     pub fn shortest_distance_to_did(&self, target_did: &str) -> Option<u8> {
+        let canonical = crate::identity::canonicalize_did(target_did).ok()?;
         self.did_to_id
-            .get(target_did)
+            .get(&canonical)
             .and_then(|id| self.shortest_distances_from_self().get(id).copied())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EgoGraphCache;
+    use crate::identity::did_from_verifying_key;
+    use ed25519_dalek::SigningKey;
+
+    #[test]
+    fn shortest_distance_to_did_canonicalizes_prefixed_target() {
+        let self_did =
+            did_from_verifying_key(&SigningKey::from_bytes(&[1u8; 32]).verifying_key()).unwrap();
+        let peer_did =
+            did_from_verifying_key(&SigningKey::from_bytes(&[2u8; 32]).verifying_key()).unwrap();
+
+        let mut g = EgoGraphCache::new(self_did);
+        let peer_id = g.get_or_create_node(&peer_did);
+        g.add_or_update_edge(0, peer_id, 3, 1_750_000_000);
+
+        assert_eq!(g.shortest_distance_to_did(&peer_did), Some(1));
+        assert_eq!(
+            g.shortest_distance_to_did(&format!("firma:9Ab@{}", peer_did)),
+            Some(1)
+        );
+        assert_eq!(g.shortest_distance_to_did("invalid-did"), None);
     }
 }
