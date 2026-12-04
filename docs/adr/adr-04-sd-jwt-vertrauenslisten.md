@@ -59,7 +59,7 @@ Die signierte Payload enthält ausschließlich aggregierte Metadaten und die Has
 ```
 
 #### Spezifikation der Felder:
-*   `iss` (Issuer): Der kanonische `did:key:z6Mk...` des Ausstellers. Eventuelle Adress-Präfixe aus `human-money-core` (wie z. B. `name:chk@did:key:z6Mk...`) werden vor der Einbettung und Signatur zwingend auf die reine, standardisierte `did:key`-Repräsentation normalisiert.
+*   `iss` (Issuer): Der kanonische `did:key:z6Mk...` des Ausstellers (reine, standardisierte `did:key`-Repräsentation ohne Adress-Präfixe).
 *   `v` (Version): Monotone Versionsnummer als 64-Bit-Ganzzahl (`u64`), deterministisch berechnet als:
     $$\mathbf{v} = \max(\text{last\_v} + 1, \text{current\_unix\_seconds})$$
     *   **Begründung:** Verliert ein Nutzer sein Mobilgerät und stellt seine Identität rein aus der 12-Wörter-Seedphrase wieder her, startet seine lokale Datenbank bei `last_v = 0`. Durch den Fallback auf den aktuellen Unix-Zeitstempel in Sekunden ist garantiert, dass die neu ausgestellte Version sofort echt größer ist als jede vor dem Verlust im P2P-Netzwerk zirkulierende Liste. Dies verhindert das fatale Einfrieren des Web of Trust („Replay-Lockout“), ganz ohne Blockchain, Konsensrunden oder zentrale Server.

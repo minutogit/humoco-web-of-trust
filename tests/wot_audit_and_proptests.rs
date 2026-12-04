@@ -446,7 +446,7 @@ fn test_wot_f5_provider_filter_canonical_iss_and_pretty_json_reimport() {
     let (_, did_member) = make_identity();
     let now_secs = 1_750_000_000u64;
 
-    // 1. Non-canonical prefixed iss in payload MUST be rejected
+    // 1. Non-canonical iss (prefixed or whitespace-padded) in payload MUST be rejected
     let mut empty_levels = BTreeMap::new();
     let filter = BinaryFuse64::build(&[hash_member_did(&did_prov, 1, 2, &did_member).unwrap()])
         .unwrap()
@@ -462,11 +462,21 @@ fn test_wot_f5_provider_filter_canonical_iss_and_pretty_json_reimport() {
         description: None,
         info_url: None,
         member_count: 1,
-        level_filters: empty_levels,
+        level_filters: empty_levels.clone(),
     };
     let bad_raw = sign_custom_provider_filter(&signer_prov, &non_canonical_payload);
     assert!(matches!(
         parse_and_verify_provider_filter(&bad_raw, now_secs),
+        Err(WotError::InvalidDid(_))
+    ));
+    let padded_payload = ProviderFilterPayload {
+        iss: format!(" {} ", did_prov),
+        level_filters: empty_levels,
+        ..non_canonical_payload
+    };
+    let padded_raw = sign_custom_provider_filter(&signer_prov, &padded_payload);
+    assert!(matches!(
+        parse_and_verify_provider_filter(&padded_raw, now_secs),
         Err(WotError::InvalidDid(_))
     ));
 
@@ -534,10 +544,24 @@ fn test_wot_f6_key_successor_rejects_non_canonical_dids() {
         Err(WotError::InvalidDid(_))
     ));
 
-    let mut bad_new = valid;
+    let mut padded_old = valid.clone();
+    padded_old.old_did = format!(" {} ", valid.old_did);
+    assert!(matches!(
+        padded_old.verify(now_secs),
+        Err(WotError::InvalidDid(_))
+    ));
+
+    let mut bad_new = valid.clone();
     bad_new.new_did = format!("alias@{}", bad_new.new_did);
     assert!(matches!(
         bad_new.verify(now_secs),
+        Err(WotError::InvalidDid(_))
+    ));
+
+    let mut padded_new = valid;
+    padded_new.new_did = format!(" {} ", padded_new.new_did);
+    assert!(matches!(
+        padded_new.verify(now_secs),
         Err(WotError::InvalidDid(_))
     ));
 }

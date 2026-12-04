@@ -286,12 +286,12 @@ pub struct ImportStats {
 ### D. Rust-API & Schnittstelle zu `human-money-core` / `human-money-app`
 
 #### 1. Kanonische DID-Normalisierung:
-In `human-money-core` existieren Adress-Strings mit Prüfsummen oder Namen (z. B. `alice:chk123@did:key:z6Mku...`). Das Crate stellt eine robuste Normalisierungsfunktion bereit:
+Das Crate verwendet ausschließlich kanonische `did:key:z...`-Identifier und stellt eine robuste Validierungs- und Normalisierungsfunktion bereit:
 
 ```rust
-/// Extrahiert und validiert den kanonischen did:key Identifier aus einem Adress-String.
-/// Akzeptiert ausschließlich reines `did:key:z...` oder ein einzelnes gültiges Präfix `<prefix>:<chk>@did:key:z...`
-/// (kein doppeltes `@`, kein Trailing-Garbage; prüft Multicodec `0xed 0x01` + kanonischen 32-Byte Ed25519-Punkt, analog HMSEC-SA06-06).
+/// Validiert und normalisiert den kanonischen did:key Identifier aus einem String.
+/// Akzeptiert ausschließlich reines `did:key:z...` (trimmt äußeren Whitespace, lehnt `@`/Präfixe
+/// und Trailing-Garbage ab; prüft Multicodec `0xed 0x01`, nicht-schwachen Ed25519-Key und kanonisches Base58).
 pub fn canonicalize_did(input: &str) -> Result<Did, WotError>;
 ```
 

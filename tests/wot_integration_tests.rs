@@ -26,39 +26,25 @@ fn create_identity() -> (Ed25519WotSigner, Did) {
 fn test_01_did_canonicalization_and_validation() {
     let (signer, did) = create_identity();
 
-    // 1. Valid bare did:key
+    // 1. Valid bare did:key (and outer whitespace trimming)
     let canonical = canonicalize_did(&did).expect("Valid did:key");
     assert_eq!(canonical, did);
+    let trimmed_canonical = canonicalize_did(&format!("  {}  ", did)).expect("Trimmed did:key");
+    assert_eq!(trimmed_canonical, did);
 
-    // 2. Valid prefixed DID (strips prefix)
-    let prefixed = format!("alice:chk@{}", did);
-    let canonical_prefixed = canonicalize_did(&prefixed).expect("Valid prefixed DID");
-    assert_eq!(canonical_prefixed, did);
-
-    // 3. Valid complex prefix with hyphens and numbers
-    let complex_prefixed = format!("user-99:chk-valid-42@{}", did);
-    assert_eq!(canonicalize_did(&complex_prefixed).unwrap(), did);
-
-    // 4. Reject double @
-    let double_at = format!("foo@bar@{}", did);
-    assert!(matches!(
-        canonicalize_did(&double_at),
-        Err(WotError::InvalidDid(_))
-    ));
-
-    // 5. Reject empty prefix before @
-    let empty_prefix = format!("@{}", did);
-    assert!(matches!(
-        canonicalize_did(&empty_prefix),
-        Err(WotError::InvalidDid(_))
-    ));
-
-    // 6. Reject invalid characters in prefix
-    let invalid_prefix = format!("Alice_Capital@{}", did);
-    assert!(matches!(
-        canonicalize_did(&invalid_prefix),
-        Err(WotError::InvalidDid(_))
-    ));
+    // 2. Reject prefixed DID forms
+    for prefixed in [
+        format!("alice:chk@{}", did),
+        format!("user-99:chk-valid-42@{}", did),
+        format!("foo@bar@{}", did),
+        format!("@{}", did),
+        format!("Alice_Capital@{}", did),
+    ] {
+        assert!(matches!(
+            canonicalize_did(&prefixed),
+            Err(WotError::InvalidDid(_))
+        ));
+    }
 
     // 7. Reject internal whitespace
     let space_did = format!("did:key: z{}", &did[10..]);
@@ -1105,21 +1091,19 @@ fn test_15_evaluate_voucher_for_observer() {
     assert!(eval_same.paths.is_empty());
     assert!(!eval_same.blocked_by_offender);
 
-    // 1b. Prefixed observer vs bare creator
+    // 1b. Prefixed observer MUST be rejected
     let pref_obs = format!("tenant-1:chk@{}", did_creator);
-    let eval_pref1 = reg
-        .evaluate_voucher_for_observer(&pref_obs, &did_creator, &[], false, Some(now_secs))
-        .unwrap();
-    assert_eq!(eval_pref1.score, 1.0);
-    assert_eq!(eval_pref1.shortest_hops, Some(0));
+    assert!(matches!(
+        reg.evaluate_voucher_for_observer(&pref_obs, &did_creator, &[], false, Some(now_secs)),
+        Err(WotError::InvalidDid(_))
+    ));
 
-    // 1c. Bare observer vs prefixed creator
+    // 1c. Prefixed creator MUST be rejected
     let pref_creator = format!("pos-store:chk@{}", did_creator);
-    let eval_pref2 = reg
-        .evaluate_voucher_for_observer(&did_creator, &pref_creator, &[], false, Some(now_secs))
-        .unwrap();
-    assert_eq!(eval_pref2.score, 1.0);
-    assert_eq!(eval_pref2.shortest_hops, Some(0));
+    assert!(matches!(
+        reg.evaluate_voucher_for_observer(&did_creator, &pref_creator, &[], false, Some(now_secs)),
+        Err(WotError::InvalidDid(_))
+    ));
 
     // 2. Known offender veto: returns score 0.0, blocked_by_offender = true
     let eval_offender = reg
@@ -2290,8 +2274,16 @@ fn test_26_key_successor_attestation_and_chain_resolution() {
         now_secs + 10,
     )
     .unwrap();
+    assert!(matches!(
+        resolve_successor_chain(
+            &format!("alice:chk@{}", did_a),
+            &[forged_old.clone(), att_ab.clone(), att_bc.clone()],
+            now_secs + 10,
+        ),
+        Err(WotError::InvalidDid(_))
+    ));
     let resolved = resolve_successor_chain(
-        &format!("alice:chk@{}", did_a),
+        &did_a,
         &[forged_old, att_ab.clone(), att_bc.clone()],
         now_secs + 10,
     )

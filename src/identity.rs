@@ -7,16 +7,12 @@ pub type Did = String;
 /// 22-character Base64URL string representing a 128-bit SHA-256 digest.
 pub type Digest128 = String;
 
-/// Canonicalizes a DID string, stripping optional allowed prefixes like `alice:9Ab@`.
+/// Canonicalizes a DID string into a bare `did:key:z...` Ed25519 identifier.
 ///
 /// Rules:
 /// - Outer whitespaces are trimmed; internal whitespaces are strictly rejected.
-/// - If `@` is present, there must be exactly one `@`.
-/// - The prefix part before `@` must have the form `<prefix>:<checksum>`:
-///   - `prefix`: non-empty, max 55 bytes, `[a-z0-9-]`, no leading/trailing `-`, no `--`,
-///     not `"delta"` and not ending with `"-delta"`.
-///   - `checksum`: non-empty ASCII alphanumeric/hyphen chars (allowing Base58 uppercase).
-/// - The DID part must start with `"did:key:z"`.
+/// - Prefixed `@` forms are rejected.
+/// - The DID must start with `"did:key:z"`.
 /// - The payload after `"did:key:z"` must be valid Base58 decoding to exactly 34 bytes.
 /// - The first two bytes must be `[0xed, 0x01]` (Ed25519 Multicodec).
 /// - The 32-byte public key must not be a weak key.
@@ -27,42 +23,7 @@ pub fn canonicalize_did(input: &str) -> Result<Did, WotError> {
         return Err(WotError::InvalidDid(input.to_string()));
     }
 
-    let did_part = if trimmed.contains('@') {
-        let parts: Vec<&str> = trimmed.split('@').collect();
-        if parts.len() != 2 {
-            return Err(WotError::InvalidDid(input.to_string()));
-        }
-        let human_part = parts[0];
-        let Some((prefix, checksum)) = human_part.split_once(':') else {
-            return Err(WotError::InvalidDid(input.to_string()));
-        };
-        if prefix.is_empty()
-            || prefix.len() > 55
-            || !prefix
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-            || prefix.starts_with('-')
-            || prefix.ends_with('-')
-            || prefix.contains("--")
-            || prefix == "delta"
-            || prefix.ends_with("-delta")
-        {
-            return Err(WotError::InvalidDid(input.to_string()));
-        }
-        if checksum.is_empty()
-            || checksum.contains(':')
-            || !checksum
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-')
-        {
-            return Err(WotError::InvalidDid(input.to_string()));
-        }
-        parts[1]
-    } else {
-        trimmed
-    };
-
-    let raw_b58 = did_part
+    let raw_b58 = trimmed
         .strip_prefix("did:key:z")
         .ok_or_else(|| WotError::InvalidDid(input.to_string()))?;
 
@@ -98,23 +59,23 @@ pub fn canonicalize_did(input: &str) -> Result<Did, WotError> {
     Ok(format!("did:key:z{}", canonical_b58))
 }
 
-/// Extracts an Ed25519 `VerifyingKey` from a canonical or prefixed DID string.
-pub fn extract_verifying_key(did_or_user_id: &str) -> Result<VerifyingKey, WotError> {
-    let canonical = canonicalize_did(did_or_user_id)?;
+/// Extracts an Ed25519 `VerifyingKey` from a canonical DID string.
+pub fn extract_verifying_key(did: &str) -> Result<VerifyingKey, WotError> {
+    let canonical = canonicalize_did(did)?;
     let raw_b58 = canonical
         .strip_prefix("did:key:z")
-        .ok_or_else(|| WotError::InvalidDid(did_or_user_id.to_string()))?;
+        .ok_or_else(|| WotError::InvalidDid(did.to_string()))?;
 
     let decoded_bytes = bs58::decode(raw_b58)
         .into_vec()
-        .map_err(|_| WotError::InvalidDid(did_or_user_id.to_string()))?;
+        .map_err(|_| WotError::InvalidDid(did.to_string()))?;
 
     let vk_bytes: [u8; 32] = decoded_bytes[2..34]
         .try_into()
-        .map_err(|_| WotError::InvalidDid(did_or_user_id.to_string()))?;
+        .map_err(|_| WotError::InvalidDid(did.to_string()))?;
 
     let vk = VerifyingKey::from_bytes(&vk_bytes)
-        .map_err(|_| WotError::InvalidDid(did_or_user_id.to_string()))?;
+        .map_err(|_| WotError::InvalidDid(did.to_string()))?;
     if vk.is_weak() {
         return Err(WotError::WeakPublicKey);
     }
@@ -179,41 +140,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn canonicalize_did_accepts_uppercase_base58_checksum_and_enforces_prefix_rules() {
+    fn canonicalize_did_trims_outer_whitespace_and_rejects_prefixed_forms() {
         let sk = SigningKey::from_bytes(&[11u8; 32]);
         let did = did_from_verifying_key(&sk.verifying_key()).unwrap();
 
-        assert_eq!(
-            canonicalize_did(&format!("firma:9Ab@{}", did)).unwrap(),
-            did
-        );
-        assert_eq!(
-            canonicalize_did(&format!("shop-1:Zz9@{}", did)).unwrap(),
-            did
-        );
-        let max_len_prefix = "a".repeat(55);
-        assert_eq!(
-            canonicalize_did(&format!("{}:Ab1@{}", max_len_prefix, did)).unwrap(),
-            did
-        );
+        assert_eq!(canonicalize_did(&did).unwrap(), did);
+        assert_eq!(canonicalize_did(&format!("  {}\n", did)).unwrap(), did);
 
-        let too_long_prefix = "a".repeat(56);
-        for bad_prefix in [
-            format!("{}:Ab1@{}", too_long_prefix, did),
-            format!("delta:Ab1@{}", did),
-            format!("shop-delta:Ab1@{}", did),
-            format!("a--b:Ab1@{}", did),
-            format!("-abc:Ab1@{}", did),
-            format!("abc-:Ab1@{}", did),
-            format!("Firma:Ab1@{}", did),
-            format!("firma@{}", did),
-            format!("firma:@{}", did),
-            format!("firma:a:b@{}", did),
+        for prefixed in [
+            format!("firma:9Ab@{}", did),
+            format!("shop-1:Zz9@{}", did),
+            format!("alice:chk@{}", did),
+            format!("@{}", did),
+            format!("alias@{}", did),
         ] {
             assert_eq!(
-                canonicalize_did(&bad_prefix),
-                Err(WotError::InvalidDid(bad_prefix)),
-                "expected InvalidDid for invalid prefixed user_id"
+                canonicalize_did(&prefixed),
+                Err(WotError::InvalidDid(prefixed)),
+                "expected InvalidDid for prefixed user_id"
             );
         }
     }

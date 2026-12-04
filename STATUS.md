@@ -1,12 +1,18 @@
 ---
 project: humoco-web-of-trust
-version: "0.2.2"
+version: "0.3.0"
 phase: "active-development"
 health: "green"
-last_updated: "2026-11-27"
+last_updated: "2026-12-05"
 blocks: []
 blocked_by: []
 priority_tasks:
+  - id: "WOT-018"
+    title: "Remove Subaccount Prefix Support & Enforce Bare Canonical did:key Identifiers"
+    status: "done"
+    priority: "high"
+    depends_on: ["WOT-017"]
+    description: "Removed `@` / `<prefix>:<checksum>` parsing and sync-specific prefix length/token checks from `canonicalize_did` (`src/identity.rs`), updated tests and ADR-04/ADR-07 to enforce strictly bare canonical `did:key:z...` identifiers (while preserving outer whitespace trimming, Multicodec/weak-key/canonical-Base58 checks, and wire canonicalization guards), and bumped crate version to `0.3.0`."
   - id: "WOT-017"
     title: "Provider Filter Seal Metadata (`description` & `info_url`) and ADR-08 Finalization"
     status: "done"
@@ -109,8 +115,11 @@ priority_tasks:
 
 ## Current Focus
 
-**Full Core & App Ecosystem Integration, Drop Sync Subpackages, Provider Seals, Key Succession, Server Offender Lists & Security Hardening Completed (`v0.2.2` / `WOT-015`).**
-The `humoco-wot` crate is implemented as a standalone, WASM-compatible safe-Rust library (`#![forbid(unsafe_code)]`, `49` tests: `6` unit + `28` integration + `15` audit/property tests):
+**Prefix-Free Bare `did:key` Identity Cleanup, Provider Seal Metadata, SyncScope & Full Ecosystem Integration Completed (`v0.3.0` / `WOT-018`).**
+The `humoco-wot` crate is implemented as a standalone, WASM-compatible safe-Rust library (`#![forbid(unsafe_code)]`, `wasm32-unknown-unknown` verified):
+- **Subaccount Prefix Removal (`WOT-018`):** Enforced strictly bare canonical `did:key:z...` identifiers in `canonicalize_did` (`src/identity.rs`) and `ADR-04`/`ADR-07`, removing all `<prefix>:<checksum>@did:key` handling (`v0.3.0`).
+- **Provider Filter Metadata (`WOT-017`, `ADR-08`):** Optional `description` and `info_url` (`https://`) metadata on `ProviderFilterPayload` (`ProviderFilterMetadata`) with shared validation.
+- **`SyncScope` & Ephemeral Overlay (`WOT-016`):** Explicit `SyncScope::{OwnListOnly, WithThirdParty}` on `prepare_sync_package` and pure `evaluate_trust_with_ephemeral_list` / `evaluate_voucher_with_ephemeral_list`.
 - **Security & Correctness Audit Hardening (`WOT-015`):** Hardened `BinaryFuse64` sizing/decode validation, `scorer.rs` bounded Best-First Search & deterministic tie-breaking, `WotEquivocationProof` `entry_hash` parity with `humoco-proto`, canonical DID verification in `KeySuccessorAttestation`/`ProviderFilter`, `import_sync_package` bounds/dedup, and `proptest!` + KAT coverage.
 - **Relocation-Safe Server Offender Delegation (`WOT-014`):** Clean-break 5-field `HUMOCO-LOCK-DELEGATE-V1` alignment in `src/successor_and_offenders.rs` and `ADR-10` (`(admin_pub, lock_pub, write_url, read_url, issued_at)`).
 - **Key Succession & Server Sanctions (`WOT-013`, `ADR-09`/`ADR-10`):** Dual-signed acyclic `KeySuccessorAttestation` (`MAX_SUCCESSOR_CHAIN_LEN = 8`) and `ServerOffenderList` (`WotEquivocationProof` + `BinaryFuse64` denylist).
@@ -122,9 +131,9 @@ The `humoco-wot` crate is implemented as a standalone, WASM-compatible safe-Rust
 ### MVP Priority Chain
 
 ```
-[WOT-001..WOT-014] (Done ✅)
-    ├── CORE-010 / CORE-011 / CORE-022 (Sync Piggybacking, .wot Containers, s_wot & Sync-Locks) [Done ✅]
-    └── APP-044 / APP-052 / APP-059 / APP-072 (Reach Selector, TrustBadges, Provider Seals, Drop Sync & Lock Lifecycle) [Done ✅]
+[WOT-001..WOT-018] (Done ✅)
+    ├── CORE-010 / CORE-011 / CORE-022 / CORE-029 (Sync Piggybacking, .wot Containers, s_wot, Sync-Locks & Prefix Removal) [Done ✅]
+    └── APP-044 / APP-052 / APP-059 / APP-072 / APP-082 (Reach Selector, TrustBadges, Provider Seals, Drop Sync, Lock Lifecycle & Prefix Removal) [Done ✅]
 ```
 
 ## Architecture
@@ -158,7 +167,7 @@ The `humoco-wot` crate is implemented as a standalone, WASM-compatible safe-Rust
 
 ## Known Issues
 
-- No open blockers in `humoco-web-of-trust`. `humoco-wot` passes all `49` tests (`6` unit + `28` integration + `15` audit/property tests) and `wasm32-unknown-unknown` build checks.
+- No open blockers in `humoco-web-of-trust` (`v0.3.0`). All unit, integration, property-based (`proptest`), `clippy`, and `wasm32-unknown-unknown` build checks pass.
 
 ## Recent Milestones
 
@@ -180,6 +189,8 @@ The `humoco-wot` crate is implemented as a standalone, WASM-compatible safe-Rust
 - [x] **WOT-014: 5-Field `HUMOCO-LOCK-DELEGATE-V1` Alignment (2026-11-20)**: Updated `WotLockDelegation` and `ADR-10` for relocation-safe delegation binding (`34/34` tests passing).
 - [x] **WOT-015: Audit Hardening, Mutation & Property-Based Verification (2026-11-23)**: Remediated `BinaryFuse64` sizing/decode bounds, `scorer.rs` Sybil-clique DFS DoS & determinism, `WotEquivocationProof` `entry_hash` parity, `KeySuccessorAttestation`/provider canonical DIDs, and sync import hardening (`49/49` tests passing, `clippy` 0 warnings, `wasm32` green).
 - [x] **WOT-016: `SyncScope::OwnListOnly` & Ephemeral Voucher Overlay (2026-11-27)**: Added explicit `SyncScope` parameter to `prepare_sync_package` and pure `evaluate_trust_with_ephemeral_list` / `TrustRegister::evaluate_voucher_with_ephemeral_list` with hard `iss == expected_recipient_did` enforcement (`52/52` tests passing, `clippy` 0 warnings).
+- [x] **WOT-017: Provider Filter Metadata & ADR-08 Finalization**: Added optional `description` & `info_url` (`https://`) fields to `ProviderFilterPayload` and finalized ADR-08 scope/privacy documentation.
+- [x] **WOT-018: Subaccount Prefix Removal (`v0.3.0`, 2026-12-04)**: Removed `@` / `<prefix>:<checksum>` parsing from `canonicalize_did` (`src/identity.rs`), enforced bare canonical `did:key:z...` identifiers, updated ADR-04/ADR-07, and bumped crate to `0.3.0`.
 
 ## Next Milestones
 

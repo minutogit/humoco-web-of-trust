@@ -41,7 +41,7 @@ description: Deep API, data structure, and ADR 00-10 reference for humoco-wot (D
   - `sign_own_list(signer, now_secs)` / `ensure_own_list_signed(signer, now_secs)`
   - `prune_unreachable_lists()` / `prune_unreachable_lists_preserving(preserve_did)`
 - **P2P & Multi-Reader Drop Sync (`sync.rs`):**
-  - `prepare_sync_package(recipient_did, max_bytes, force_full)` / `commit_sync_receipt(receipt, now_secs)`
+  - `prepare_sync_package(recipient_did, max_bytes, force_full, scope)` (`SyncScope::{OwnListOnly, WithThirdParty}`) / `commit_sync_receipt(receipt, now_secs)`
   - `authorized_drop_readers()` (excludes Level `0`)
   - `prepare_drop_sync_subpackages(transport_id, custom_readers, max_class_package_bytes, force_full)` (distance-class segregated, sorted `(dist ASC, v DESC, issuer ASC)`)
   - `commit_drop_sync_receipt(receipt, now_secs)` / `clear_drop_sent_log(transport_id)`
