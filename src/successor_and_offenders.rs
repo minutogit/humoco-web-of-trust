@@ -462,6 +462,7 @@ impl WotEquivocationProof {
             });
         }
         if self.receipt_a.slot != self.receipt_b.slot
+            || self.receipt_a.manifest_revision != self.receipt_b.manifest_revision
             || (self.receipt_a.child_lock == self.receipt_b.child_lock
                 && self.receipt_a.entry_hash == self.receipt_b.entry_hash)
         {

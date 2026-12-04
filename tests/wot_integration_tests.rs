@@ -2362,29 +2362,28 @@ fn test_27_server_offender_list_equivocation_and_delegation() {
 
     let now_secs = 1_795_000_000u64;
 
-    let make_signed_receipt_rev =
-        |sk: &SigningKey,
-         kind: WotLockReceiptKind,
-         child_lock: [u8; 32],
-         write_seq: u64,
-         manifest_revision: u64| {
-            let mut r = WotLockReceipt {
-                kind,
-                lock_pub: sk.verifying_key().to_bytes(),
-                bucket: [0x11; 32],
-                slot: [0x22; 32],
-                child_lock,
-                entry_hash: [0x33; 32],
-                retain_until_quarter: 8060,
-                manifest_revision,
-                write_seq,
-                bucket_head: [0x44; 32],
-                recipient_nonce: [write_seq as u8; 32],
-                sig: [0; 64],
-            };
-            r.sig = sk.sign(&r.digest()).to_bytes();
-            r
+    let make_signed_receipt_rev = |sk: &SigningKey,
+                                   kind: WotLockReceiptKind,
+                                   child_lock: [u8; 32],
+                                   write_seq: u64,
+                                   manifest_revision: u64| {
+        let mut r = WotLockReceipt {
+            kind,
+            lock_pub: sk.verifying_key().to_bytes(),
+            bucket: [0x11; 32],
+            slot: [0x22; 32],
+            child_lock,
+            entry_hash: [0x33; 32],
+            retain_until_quarter: 8060,
+            manifest_revision,
+            write_seq,
+            bucket_head: [0x44; 32],
+            recipient_nonce: [write_seq as u8; 32],
+            sig: [0; 64],
         };
+        r.sig = sk.sign(&r.digest()).to_bytes();
+        r
+    };
     let make_signed_receipt =
         |sk: &SigningKey, kind: WotLockReceiptKind, child_lock: [u8; 32], write_seq: u64| {
             make_signed_receipt_rev(sk, kind, child_lock, write_seq, 1)
@@ -2392,7 +2391,7 @@ fn test_27_server_offender_list_equivocation_and_delegation() {
 
     let rec_a = make_signed_receipt(&lock_sk, WotLockReceiptKind::FirstWrite, [0xA1; 32], 1);
     let rec_b_conflict =
-        make_signed_receipt_rev(&lock_sk, WotLockReceiptKind::FirstWrite, [0xB2; 32], 2, 2);
+        make_signed_receipt_rev(&lock_sk, WotLockReceiptKind::FirstWrite, [0xB2; 32], 2, 1);
     let rec_b_same = make_signed_receipt(&lock_sk, WotLockReceiptKind::FirstWrite, [0xA1; 32], 2);
     let rec_b_cs = make_signed_receipt(&lock_sk, WotLockReceiptKind::ConflictSeen, [0xB2; 32], 2);
 
@@ -2507,6 +2506,68 @@ fn test_27_server_offender_list_equivocation_and_delegation() {
     assert!(ServerOffenderList::filter_contains_pubkey(
         &fuse, &admin_pub
     ));
+}
+
+#[test]
+fn test_wot_equivocation_proof_rejects_cross_revision_first_writes() {
+    use ed25519_dalek::Signer;
+    use humoco_wot::{
+        ServerOffenderList, ServerOffenderRecord, WotEquivocationProof, WotLockReceipt,
+        WotLockReceiptKind,
+    };
+
+    let lock_sk = SigningKey::generate(&mut OsRng);
+    let lock_pub = lock_sk.verifying_key().to_bytes();
+    let now_secs = 1_795_000_000u64;
+
+    let make_receipt = |child_lock: [u8; 32], write_seq: u64, manifest_revision: u64| {
+        let mut r = WotLockReceipt {
+            kind: WotLockReceiptKind::FirstWrite,
+            lock_pub,
+            bucket: [0x11; 32],
+            slot: [0x22; 32],
+            child_lock,
+            entry_hash: [0x33; 32],
+            retain_until_quarter: 8060,
+            manifest_revision,
+            write_seq,
+            bucket_head: [0x44; 32],
+            recipient_nonce: [write_seq as u8; 32],
+            sig: [0; 64],
+        };
+        r.sig = lock_sk.sign(&r.digest()).to_bytes();
+        r
+    };
+
+    let rec_a_rev1 = make_receipt([0xA1; 32], 1, 1);
+    let rec_b_rev1 = make_receipt([0xB2; 32], 2, 1);
+    let same_rev = WotEquivocationProof {
+        receipt_a: rec_a_rev1.clone(),
+        receipt_b: rec_b_rev1,
+    };
+    assert_eq!(same_rev.verify(), Ok(lock_pub));
+
+    // Honest minority server converging across rotation (rev 1 losing -> rev 2 QC winner)
+    let rec_b_rev2 = make_receipt([0xB2; 32], 2, 2);
+    let cross_rev = WotEquivocationProof {
+        receipt_a: rec_a_rev1,
+        receipt_b: rec_b_rev2,
+    };
+    assert_eq!(cross_rev.verify(), Err(WotError::InvalidSignature));
+
+    let mut list = ServerOffenderList::new();
+    assert_eq!(
+        list.insert_verified(
+            ServerOffenderRecord {
+                proof: cross_rev,
+                delegation: None,
+                recorded_at: now_secs,
+            },
+            now_secs,
+        ),
+        Err(WotError::InvalidSignature)
+    );
+    assert!(!list.is_lock_pub_revoked(&lock_pub));
 }
 
 #[test]
