@@ -191,6 +191,10 @@ pub struct KeySuccessorAttestation {
     /// Reason for rotating to `new_did`.
     pub reason: KeyRotationReason,
     /// Optional replacement Layer-2 voucher creator migration public key.
+    // DESIGN INTENT (not a vulnerability): Retained as `Option<[u8; 32]>` for ADR-09
+    // v1.0 wire stability. Even while current app flows pass `None`, `signing_digest`
+    // commits an explicit presence tag (`0x00` / `0x01 || pk`) so future cold/recovery
+    // migration-key rotation (`recovery_pub`) stays wire-compatible with v1.0 attestations.
     #[serde(with = "serde_hex_opt_32")]
     pub new_creator_mig_pub: Option<[u8; 32]>,
     /// Rotation timestamp in UTC Unix seconds.
