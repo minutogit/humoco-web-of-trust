@@ -43,6 +43,13 @@ pub enum WotError {
     #[error("Equivocation detected for issuer {issuer} at version {version}")]
     EquivocationDetected { issuer: String, version: u64 },
 
+    /// Multiple conflicting verified successor DIDs were attested for the same old DID.
+    #[error("Conflicting successor attestations detected for {old_did}: {successors:?}")]
+    SuccessorForkDetected {
+        old_did: String,
+        successors: Vec<String>,
+    },
+
     /// A resource or security limit was exceeded.
     #[error("Limit exceeded: {0}")]
     LimitExceeded(String),

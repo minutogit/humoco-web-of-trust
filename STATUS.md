@@ -3,10 +3,16 @@ project: humoco-web-of-trust
 version: "0.3.0"
 phase: "active-development"
 health: "green"
-last_updated: "2026-12-05"
+last_updated: "2026-12-07"
 blocks: []
 blocked_by: []
 priority_tasks:
+  - id: "WOT-019"
+    title: "Fail-Closed KeySuccessorAttestation Fork Detection (`M5c`)"
+    status: "done"
+    priority: "high"
+    depends_on: ["WOT-018"]
+    description: "Added `WotError::SuccessorForkDetected { old_did, successors }` and updated `resolve_successor_chain` (`src/successor_and_offenders.rs`) to fail closed when multiple conflicting verified successor DIDs exist for any hop while preserving idempotent re-attestations to the same canonical `new_did` and ignoring forged attestations. Verified with `cargo fmt --check`, `cargo clippy --all-targets --offline -- -D warnings`, `cargo check --target wasm32-unknown-unknown --offline`, full `cargo nextest`, `scan_test_slop.py`, and targeted `cargo mutants` on `resolve_successor_chain`."
   - id: "WOT-018"
     title: "Remove Subaccount Prefix Support & Enforce Bare Canonical did:key Identifiers"
     status: "done"

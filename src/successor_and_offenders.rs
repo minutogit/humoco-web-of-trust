@@ -341,20 +341,24 @@ pub fn resolve_successor_chain(
 
     let mut hops = 0usize;
     loop {
-        let mut candidates: Vec<&KeySuccessorAttestation> = verified_edges
+        let mut distinct_next: BTreeSet<String> = BTreeSet::new();
+        for att in verified_edges
             .iter()
             .copied()
             .filter(|a| canonicalize_did(&a.old_did).ok().as_deref() == Some(current.as_str()))
-            .collect();
-        if candidates.is_empty() {
+        {
+            distinct_next.insert(canonicalize_did(&att.new_did)?);
+        }
+        if distinct_next.is_empty() {
             return Ok(current);
         }
-        candidates.sort_by(|a, b| {
-            b.rotated_at
-                .cmp(&a.rotated_at)
-                .then_with(|| b.new_did.cmp(&a.new_did))
-        });
-        let next = canonicalize_did(&candidates[0].new_did)?;
+        if distinct_next.len() > 1 {
+            return Err(WotError::SuccessorForkDetected {
+                old_did: current,
+                successors: distinct_next.into_iter().collect(),
+            });
+        }
+        let next = distinct_next.into_iter().next().unwrap();
         hops += 1;
         if hops > MAX_SUCCESSOR_CHAIN_LEN {
             return Err(WotError::LimitExceeded(format!(
@@ -630,4 +634,129 @@ fn hash_offender_pubkey(pubkey: &[u8; 32]) -> u64 {
     hasher.update(pubkey);
     let digest = hasher.finalize();
     u64::from_le_bytes(digest[0..8].try_into().unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::{Ed25519WotSigner, WotSigner};
+    use ed25519_dalek::SigningKey;
+
+    fn test_signer(seed: u8) -> (Ed25519WotSigner, String) {
+        let s = Ed25519WotSigner::new(SigningKey::from_bytes(&[seed; 32])).unwrap();
+        let did = s.did().to_string();
+        (s, did)
+    }
+
+    #[test]
+    fn m5c_resolve_successor_chain_rejects_direct_fork() {
+        let (a, did_a) = test_signer(1);
+        let (b, did_b) = test_signer(2);
+        let (c, did_c) = test_signer(3);
+        let now = 1_795_000_000u64;
+        let att_ab = KeySuccessorAttestation::sign_dual(
+            &a,
+            &b,
+            KeyRotationReason::DeviceMigration,
+            None,
+            now,
+        )
+        .unwrap();
+        let att_ac = KeySuccessorAttestation::sign_dual(
+            &a,
+            &c,
+            KeyRotationReason::Compromise,
+            None,
+            now + 5,
+        )
+        .unwrap();
+
+        let mut expected = vec![did_b, did_c];
+        expected.sort();
+        let err = resolve_successor_chain(&did_a, &[att_ab, att_ac], now + 10).unwrap_err();
+        assert_eq!(
+            err,
+            WotError::SuccessorForkDetected {
+                old_did: did_a,
+                successors: expected,
+            }
+        );
+    }
+
+    #[test]
+    fn m5c_resolve_successor_chain_rejects_transitive_fork() {
+        let (a, did_a) = test_signer(11);
+        let (b, did_b) = test_signer(12);
+        let (c, did_c) = test_signer(13);
+        let (d, did_d) = test_signer(14);
+        let now = 1_795_000_000u64;
+        let att_ab =
+            KeySuccessorAttestation::sign_dual(&a, &b, KeyRotationReason::Routine, None, now)
+                .unwrap();
+        let att_bc =
+            KeySuccessorAttestation::sign_dual(&b, &c, KeyRotationReason::Routine, None, now + 1)
+                .unwrap();
+        let att_bd = KeySuccessorAttestation::sign_dual(
+            &b,
+            &d,
+            KeyRotationReason::Compromise,
+            None,
+            now + 2,
+        )
+        .unwrap();
+
+        let mut expected = vec![did_c, did_d];
+        expected.sort();
+        let err = resolve_successor_chain(&did_a, &[att_ab, att_bc, att_bd], now + 10).unwrap_err();
+        assert_eq!(
+            err,
+            WotError::SuccessorForkDetected {
+                old_did: did_b,
+                successors: expected,
+            }
+        );
+    }
+
+    #[test]
+    fn m5c_resolve_successor_chain_allows_idempotent_re_attestation() {
+        let (a, did_a) = test_signer(21);
+        let (b, did_b) = test_signer(22);
+        let now = 1_795_000_000u64;
+        let att1 =
+            KeySuccessorAttestation::sign_dual(&a, &b, KeyRotationReason::Routine, None, now)
+                .unwrap();
+        let att2 = KeySuccessorAttestation::sign_dual(
+            &a,
+            &b,
+            KeyRotationReason::DeviceMigration,
+            None,
+            now + 60,
+        )
+        .unwrap();
+
+        assert_eq!(
+            resolve_successor_chain(&did_a, &[att1, att2], now + 100).unwrap(),
+            did_b
+        );
+    }
+
+    #[test]
+    fn m5c_resolve_successor_chain_ignores_forged_distraction() {
+        let (a, did_a) = test_signer(31);
+        let (b, did_b) = test_signer(32);
+        let (c, _did_c) = test_signer(33);
+        let now = 1_795_000_000u64;
+        let att_ab =
+            KeySuccessorAttestation::sign_dual(&a, &b, KeyRotationReason::Routine, None, now)
+                .unwrap();
+        let mut forged_ac =
+            KeySuccessorAttestation::sign_dual(&a, &c, KeyRotationReason::Routine, None, now + 5)
+                .unwrap();
+        forged_ac.old_key_signature = [0xAA; 64];
+
+        assert_eq!(
+            resolve_successor_chain(&did_a, &[att_ab, forged_ac], now + 10).unwrap(),
+            did_b
+        );
+    }
 }
